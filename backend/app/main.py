@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from backend.app.api.resumes import router as resumes_router
 from backend.app.database.init_db import init_db
 
 
@@ -18,6 +19,8 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+app.include_router(resumes_router)
 
 
 @app.get("/")

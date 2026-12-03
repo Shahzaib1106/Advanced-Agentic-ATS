@@ -62,6 +62,21 @@ class Resume(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class ResumeSection(Base):
+    __tablename__ = "resume_sections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    resume_id: Mapped[int] = mapped_column(
+        ForeignKey("resumes.id", ondelete="CASCADE"),
+        index=True,
+    )
+    section_type: Mapped[str] = mapped_column(String(50), default="page")
+    content: Mapped[str] = mapped_column(Text)
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_method: Mapped[str] = mapped_column(String(30))
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+
+
 class RankingRun(Base):
     __tablename__ = "ranking_runs"
 
