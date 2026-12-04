@@ -32,6 +32,7 @@ Updated: 4 December 2026
 - Authentication/privacy integration: full `.venv\Scripts\python.exe -m pytest -q` — **27 passed**, one Starlette/httpx deprecation warning. Includes login, protected routes, role restrictions, approvals, audited deletion, dependency cleanup, and path traversal refusal.
 - Frontend integration: dashboard source compiled successfully and installed Streamlit/requests imports were verified; full test suite remains **27 passed**. No browser-driven UI test has been run.
 - Evaluation milestone: all five `.ipynb` files parse as nbformat 4 JSON and every code cell compiles. Full `.venv\Scripts\python.exe -m pytest -q`: **32 passed**, one Starlette/httpx deprecation warning. Evaluation metric tests use small synthetic fixtures strictly for implementation validation; empirical model results remain unavailable.
+- Documentation milestone: added database/testing/limitations/demo/viva guides and generated `FINAL_PROJECT_REPORT.docx`. Verified A4 dimensions, 1-inch margins, Times New Roman runs, 1.5 spacing, and black text through python-docx inspection. Updated this audit to remove stale initial-state/future-work statements and linked the deliverables from README.
 - `git diff --check`: clean (Git prints only standard LF-to-CRLF notices for new text files).
 - Isolated migration test: passed on an in-memory SQLite fixture; verified the original job row and all five added columns.
 - Local `data/ats.db` schema/row inspection: pending.
@@ -48,6 +49,6 @@ Updated: 4 December 2026
 
 ## Next steps
 
-1. Commit and push the tested evaluation/notebook milestone, excluding the pre-existing model backup artifact.
-2. Continue with formatted final report, formal testing report, database documentation, demo/viva material, and stronger retention automation.
+1. Run the complete suite and checks after final report/docs integration, then commit and push this milestone.
+2. Continue with stronger retention automation and any necessary dashboard changes.
 3. Provision optional pretrained weights and an authorized evaluation set before reporting empirical results.

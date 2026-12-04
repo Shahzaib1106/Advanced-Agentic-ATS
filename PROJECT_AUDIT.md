@@ -1,13 +1,13 @@
 # Project Audit
 
-Audit date: 4 December 2026. Scope: tracked and untracked project files in the repository at the time of inspection, the current Git state, configured dependencies, and the existing automated tests. The checked-in tree is small; no README, notebooks, frontend, migration framework, or standalone documentation were present during this audit.
+Audit date: 4 December 2026. This document began as an initial audit and now records the implementation state after the ranking, agent, privacy, frontend, and evaluation milestones. Historical observations below are labeled where needed; current limitations and deliverables are summarized in the latest sections.
 
 ## Repository and Git state
 
 - Branch: `master`, tracking `origin/master`.
-- Recent history: `01d3365` (resume ingestion/OCR), `a797232` (initial SQLite schema), `4fd3ec6` (repository initialization).
-- The working tree was already dirty before this audit. Existing modifications include `backend/app/database/init_db.py` and `backend/app/database/models.py`; untracked work includes the jobs API, job schema/extractor, a model backup, and JD tests. These changes are preserved and reviewed as pre-existing work, not attributed to this audit.
-- Project files present: FastAPI backend, SQLAlchemy database/models, PDF/DOCX parser and persistence service, resume and job API modules, JD heuristic extractor/schema, and unit tests for resume and JD ingestion.
+- Current remote history includes the resume/JD ingestion, hybrid ranking, agent workflow, privacy, dashboard, and evaluation milestones. See `git log` for the exact commit list.
+- The initial audit observed a dirty tree. Those existing JD changes were preserved and later reviewed/committed as the JD milestone. At the current documentation pass, the only unidentified pre-existing artifact is `backend/app/database/models.py.backup`; it remains untracked and untouched.
+- The current repository includes a FastAPI backend, SQLAlchemy database/models, PDF/DOCX parser and persistence service, JD API/extractor, retrieval/ranking services, agents, auth/privacy APIs, Streamlit frontend, tests, five notebooks, and project documentation.
 - Local `data/ats.db` exists. Its records are user data and must not be deleted or reset.
 
 ## Implemented and verified
@@ -36,7 +36,7 @@ Audit date: 4 December 2026. Scope: tracked and untracked project files in the r
 - Bearer authentication now protects recruiter APIs; human decisions create an `Approval` and actor-attributed audit event. Admin-only candidate deletion, audit listing, and retention-expiry reporting are implemented. Retention reporting is manual and there is no scheduled purge; auth secret rotation, rate limiting, and role administration beyond the CLI remain future work.
 - Schema migration is an ad-hoc additive startup check, not a versioned/reversible migration system. The legacy jobs migration has an isolated data-preservation test; the new embedding-cache table is created additively by SQLAlchemy `create_all`.
 - Five notebook templates and a metrics/ablation harness now exist. No evaluation dataset or model weights are present, so no empirical ranking/fairness/injection/latency/cost results have been measured; see `EVALUATION_REPORT.md`.
-- README, architecture, API, setup, audit, evaluation-status, and progress documentation now exist. Database-specific documentation, formal testing report, final formatted report, demo guide, and viva preparation remain.
+- README, architecture, API, database, setup, testing, audit, evaluation-status, limitations, demo, viva, and progress documentation exist. A formatted DOCX final report and reproducible generator are present.
 - `requirements.txt` includes `rank-bm25`; `requirements-ml.txt` now declares optional `sentence-transformers`. Neither pretrained model weights nor the optional package is installed in the current `.venv`.
 
 ## Data and safety notes
@@ -47,9 +47,9 @@ Audit date: 4 December 2026. Scope: tracked and untracked project files in the r
 - Do not commit SQLite files, resume files, `.venv`, secrets, or generated artifacts.
 - Resume name/email extraction is heuristic and should not be used as a ranking feature. Hiring recommendations must remain reviewable and subject to human approval.
 
-## Immediate next steps
+## Current next steps
 
-1. Install/cache optional MiniLM and cross-encoder weights explicitly and verify real CPU inference on the target machine.
-2. Implement authentication/authorization before exposing review and ranking endpoints beyond localhost.
-3. Continue with agent orchestration, privacy/deletion controls, recruiter UI integration, and remaining requested docs/notebooks.
-4. Evaluate ranking quality/fairness/cost/latency on a consented labeled dataset; current metrics are unmeasured.
+1. Run browser-driven dashboard verification and complete job editing/archive and UI candidate deletion controls.
+2. Consider versioned database migrations, backup/restore procedures, concurrency handling, and scheduled retention only as project scope permits.
+3. If authorized data and local model assets become available, measure model inference and evaluate retrieval quality, fairness, latency, and cost. No empirical results are currently claimed.
+4. Review university-specific submission requirements and update the report cover details if needed.
