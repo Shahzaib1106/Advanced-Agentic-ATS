@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from backend.app.database.database import get_db
 from backend.app.database.models import Resume, ResumeSection
 from backend.app.ingestion.service import save_resume
+from backend.app.security import get_current_user, require_admin
 
 
 router = APIRouter(
@@ -20,6 +21,7 @@ MAX_FILE_SIZE = 10 * 1024 * 1024
 async def upload_resume(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
 ):
     """Upload and parse a PDF or DOCX resume."""
 
@@ -75,6 +77,7 @@ async def upload_resume(
 def get_resume(
     resume_id: int,
     db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
 ):
     """Get resume metadata and extracted page-level content."""
 
@@ -118,3 +121,15 @@ def get_resume(
             for section in sections
         ],
     }
+
+
+@router.delete("/{resume_id}")
+def delete_resume(
+    resume_id: int,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    """Permanently erase candidate data and dependent ranking results."""
+    from backend.app.services.privacy import delete_candidate
+
+    return delete_candidate(db, resume_id, actor_id=admin.id)

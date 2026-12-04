@@ -22,13 +22,19 @@ from backend.app.database.models import (
 )
 from backend.app.schemas.ranking import HumanDecision, RankingRequest
 from backend.app.services.ranking import DEFAULT_WEIGHTS, ModelUnavailable
+from backend.app.security import get_current_user
 
 
 router = APIRouter(tags=["Rankings"])
 
 
 @router.post("/api/v1/jobs/{job_id}/rankings", status_code=201)
-def create_ranking(job_id: int, payload: RankingRequest, db: Session = Depends(get_db)):
+def create_ranking(
+    job_id: int,
+    payload: RankingRequest,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
     job = db.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -119,6 +125,7 @@ def create_ranking(job_id: int, payload: RankingRequest, db: Session = Depends(g
         action="ranking_created",
         entity_type="ranking_run",
         entity_id=str(run.id),
+        actor_id=user.id,
         details=json.dumps({"job_id": job.id, "candidate_count": len(ranked)}),
     ))
     db.commit()
@@ -132,7 +139,7 @@ def create_ranking(job_id: int, payload: RankingRequest, db: Session = Depends(g
 
 
 @router.get("/api/v1/rankings/{run_id}")
-def get_ranking(run_id: int, db: Session = Depends(get_db)):
+def get_ranking(run_id: int, db: Session = Depends(get_db), _user=Depends(get_current_user)):
     run = db.get(RankingRun, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Ranking run not found.")
@@ -184,15 +191,24 @@ def record_human_decision(
     result_id: int,
     payload: HumanDecision,
     db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
     result = db.get(RankingResult, result_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Ranking result not found.")
     result.human_decision = payload.decision
+    from backend.app.database.models import Approval
+    db.add(Approval(
+        ranking_result_id=result.id,
+        reviewer_id=user.id,
+        decision=payload.decision,
+        comments=payload.comments,
+    ))
     db.add(AuditLog(
         action="human_decision_recorded",
         entity_type="ranking_result",
         entity_id=str(result.id),
+        actor_id=user.id,
         details=json.dumps({"decision": payload.decision, "comments": payload.comments}),
     ))
     db.commit()

@@ -33,10 +33,10 @@ Audit date: 4 December 2026. Scope: tracked and untracked project files in the r
 - Explicit candidate names, emails, phone numbers, contact fields, and lines containing protected-attribute details are removed from ranking/retrieval feature text. Evidence quotes still come from the original parsed resume sections.
 - Optional sentence-transformers package and model weights are not installed/cached in the current `.venv`; hybrid dense and cross-encoder paths are tested with deterministic injected encoders but require explicit local model setup to run real pretrained inference.
 - Six deterministic specialized components now run through a fixed bounded state machine and persist stage traces/checkpoints; they are explicitly not autonomous LLM agents. Later work may add model-backed behavior only with clear labeling and controls.
-- Ranking review decisions and ranking audit entries are recorded through demo endpoints, but these endpoints do not yet authenticate reviewers. A secured approval workflow, general audit service, retention controls, and candidate deletion are still missing.
+- Bearer authentication now protects recruiter APIs; human decisions create an `Approval` and actor-attributed audit event. Admin-only candidate deletion, audit listing, and retention-expiry reporting are implemented. Retention reporting is manual and there is no scheduled purge; auth secret rotation, rate limiting, and role administration beyond the CLI remain future work.
 - Schema migration is an ad-hoc additive startup check, not a versioned/reversible migration system. The legacy jobs migration has an isolated data-preservation test; the new embedding-cache table is created additively by SQLAlchemy `create_all`.
 - No notebooks, evaluation dataset, experiments, metrics, fairness or injection evaluations, or measured latency/cost results were present. Results must not be claimed without running experiments on suitable data.
-- No README or architecture/API/database/setup/testing/evaluation/final report/demo/viva documentation existed at audit time.
+- Architecture, API, setup, audit, and progress documentation now exist. Database-specific documentation, testing/evaluation reports, final report, demo guide, and viva preparation remain.
 - `requirements.txt` includes `rank-bm25`; `requirements-ml.txt` now declares optional `sentence-transformers`. Neither pretrained model weights nor the optional package is installed in the current `.venv`.
 
 ## Data and safety notes

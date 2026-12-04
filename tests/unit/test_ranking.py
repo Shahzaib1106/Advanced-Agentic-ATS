@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app.database.database import Base, get_db
 from backend.app.database.models import (
     AgentTrace,
+    Approval,
     Job,
     RankingResult,
     RankingRun,
@@ -17,6 +18,7 @@ from backend.app.database.models import (
     ResumeSection,
 )
 from backend.app.main import app
+from backend.app.security import get_current_user
 from backend.app.services import ranking
 from backend.app.services.ranking import rank_candidates, reciprocal_rank_fusion
 
@@ -72,6 +74,9 @@ def ranking_client(ranking_db):
         yield ranking_db
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: type(
+        "TestUser", (), {"id": 1, "role": "recruiter"}
+    )()
     try:
         with TestClient(app) as client:
             yield client
@@ -261,6 +266,15 @@ def test_ranking_api_persists_run_results_and_human_review(ranking_client, ranki
     ]
     assert all(trace["status"] == "completed" for trace in traces)
     assert ranking_db.query(RankingResult).count() == 1
+
+    decision = ranking_client.post(
+        f"/api/v1/ranking-results/{result_id}/decision",
+        json={"decision": "needs_review", "comments": "Verify employment dates."},
+    )
+    assert decision.status_code == 200
+    approval = ranking_db.query(Approval).one()
+    assert approval.reviewer_id == 1
+    assert approval.decision == "needs_review"
 
 
 def test_hybrid_api_reports_missing_local_model(ranking_client, ranking_db, monkeypatch):

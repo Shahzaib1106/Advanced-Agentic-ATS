@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from backend.app.database.database import get_db
 from backend.app.database.models import ModelRegistry
 from backend.app.schemas.registry import ModelRegistration, ModelResponse
+from backend.app.security import get_current_user
 
 
 router = APIRouter(prefix="/api/v1/models", tags=["Models"])
@@ -28,7 +29,7 @@ def serialize_model(model: ModelRegistry) -> dict:
 
 
 @router.get("", response_model=list[ModelResponse])
-def list_models(db: Session = Depends(get_db)):
+def list_models(db: Session = Depends(get_db), _user=Depends(get_current_user)):
     models = db.scalars(
         select(ModelRegistry).order_by(ModelRegistry.name, ModelRegistry.version)
     ).all()
@@ -36,7 +37,11 @@ def list_models(db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=ModelResponse, status_code=status.HTTP_201_CREATED)
-def register_model(payload: ModelRegistration, db: Session = Depends(get_db)):
+def register_model(
+    payload: ModelRegistration,
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+):
     model = ModelRegistry(
         name=payload.name,
         version=payload.version,

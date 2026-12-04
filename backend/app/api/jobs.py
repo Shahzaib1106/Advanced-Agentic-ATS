@@ -8,6 +8,7 @@ from backend.app.database.database import get_db
 from backend.app.database.models import Job
 from backend.app.schemas.jobs import JobCreate, JobResponse
 from backend.app.services.jd_extractor import extract_job_description
+from backend.app.security import get_current_user
 
 
 router = APIRouter(
@@ -39,6 +40,7 @@ def serialize_job(job: Job) -> dict:
 def create_job(
     payload: JobCreate,
     db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
     try:
         extracted = extract_job_description(payload.description)
@@ -109,6 +111,7 @@ def create_job(
                 ],
             }),
             status="draft",
+            created_by=user.id,
         )
 
         db.add(job)
@@ -123,7 +126,7 @@ def create_job(
 
 
 @router.get("", response_model=list[JobResponse])
-def list_jobs(db: Session = Depends(get_db)):
+def list_jobs(db: Session = Depends(get_db), _user=Depends(get_current_user)):
     jobs = db.scalars(
         select(Job).order_by(Job.created_at.desc())
     ).all()
@@ -135,6 +138,7 @@ def list_jobs(db: Session = Depends(get_db)):
 def get_job(
     job_id: int,
     db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
 ):
     job = db.get(Job, job_id)
 

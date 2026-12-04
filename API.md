@@ -2,6 +2,8 @@
 
 The FastAPI interactive schema is available at `/docs` when the server is running.
 
+Protected endpoints require `Authorization: Bearer <token>`. Obtain tokens via `POST /api/v1/auth/token` (OAuth form fields `username`=email and `password`). User accounts are provisioned interactively with `python -m backend.app.auth_cli`; there is no public registration route. Candidate deletion and audit/retention views require the `admin` role.
+
 ## Start a ranking run
 
 `POST /api/v1/jobs/{job_id}/rankings`
@@ -35,6 +37,12 @@ Response includes run ID, rank, normalized score, component breakdown, configure
 ```
 
 Allowed decisions: `approved`, `rejected`, `needs_review`. This endpoint records a review event and audit log entry; it does not trigger an automated hiring action.
+
+## Candidate deletion and retention
+
+`DELETE /api/v1/resumes/{resume_id}` requires an admin bearer token. It removes the source file, parsed sections, cached embedding, associated ranking results/approvals, and resume row; the audit event remains without candidate text. Ranking runs and their aggregate agent traces remain.
+
+`GET /api/v1/audit` (admin only) returns recent audit events; `limit` is 1–500. `GET /api/v1/privacy/retention` reports expired candidate count based on optional `ATS_RESUME_RETENTION_DAYS`. Retention reporting does not automatically delete candidates; explicitly review and delete records.
 
 ## Model availability
 

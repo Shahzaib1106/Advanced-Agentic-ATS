@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app.database.database import Base, get_db
 from backend.app.database.models import Job
 from backend.app.main import app
+from backend.app.security import get_current_user
 from backend.app.services.jd_extractor import extract_job_description
 
 
@@ -44,6 +46,7 @@ def client(db_session):
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=1, role="recruiter")
 
     with TestClient(app) as test_client:
         yield test_client

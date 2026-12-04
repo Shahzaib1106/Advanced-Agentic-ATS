@@ -22,6 +22,10 @@ The embedding and cross-encoder packages and weights are optional and are never 
 
 The existing job-column migration is additive. `Base.metadata.create_all()` creates the new `resume_embeddings` table on startup when absent; it does not delete or recreate existing tables. Cached vectors are derived data and may be recomputed from `Resume.extracted_text`.
 
+## Authentication and privacy
+
+Recruiter/admin accounts are created with the interactive `backend.app.auth_cli` tool; passwords use Argon2 and bearer tokens use HS256 with a required `ATS_SECRET_KEY`. Candidate/job/model/ranking routes require an active user. Resume deletion and audit/retention routes require an admin. Candidate deletion stages the file rename, removes dependent records in a DB transaction, restores the file if the transaction fails, then removes the staged source and records cleanup status. Retention is report-only; no timer or purge job runs.
+
 ## Limits
 
 There is no authentication/authorization layer yet, so this API is a local demonstrator and must not be exposed to untrusted networks. Ranking outputs are decision support and need recruiter review. No ranking quality, fairness, latency, or cost evaluation has been measured; use a labeled dataset before making such claims.
