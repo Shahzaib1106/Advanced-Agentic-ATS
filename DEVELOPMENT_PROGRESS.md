@@ -1,0 +1,42 @@
+# Development Progress
+
+Updated: 4 December 2026
+
+## Completed this turn
+
+- Inspected repository files, Git status/history, dependency manifests, API/router code, ingestion/parser code, database models, migration code, and tests.
+- Ran existing tests before edits: **7 passed, 5 failed**. All resume ingestion tests passed.
+- Diagnosed the five failures: four API failures stemmed from the jobs router not being included in the FastAPI app; FastAPI skill extraction failed because the token regex rejected a sentence-ending period.
+- Registered the jobs router and corrected skill token boundaries.
+- Added `PROJECT_AUDIT.md` with implemented, broken, incomplete, and missing areas.
+- Preserved the pre-existing dirty worktree and database; no reset/deletion performed.
+- Fixed preferred-skill section collection and recognition of “Minimum N years” after those issues were exposed by the first post-fix run.
+- Added an isolated SQLite migration regression test proving existing job data survives additive migration.
+- Replaced the empty model registry placeholder with persistent list/register endpoints, including version/task/status and arbitrary cost/latency metadata; duplicate name/version returns 409.
+- Current milestone: implemented BM25 retrieval, local-only lazy CPU MiniLM embeddings, SHA-256 keyed SQLite embedding cache, cache invalidation after extracted text changes, RRF, optional local CPU cross-encoder top-k reranking, weighted scoring, and literal resume evidence with source section/page metadata.
+- Added ranking start/detail endpoints and human decision recording; ranking runs/results and audit entries persist in existing tables. Added API and architecture docs for model setup, retrieval modes, scoring, and limits.
+- Added tests covering BM25, RRF, dense-encoder plumbing/cache/invalidation, cross-encoder reranking plumbing, weighted scoring, source evidence, API persistence, and clear HTTP 503 model-unavailable behavior.
+
+## Verification
+
+- Baseline: `.venv\Scripts\python.exe -m pytest -q` — 7 passed, 5 failed (expected before the fixes above).
+- Post-fix full suite before ranking work: `.venv\Scripts\python.exe -m pytest -q` — **14 passed**, one Starlette/httpx deprecation warning.
+- Ranking milestone full suite: `.venv\Scripts\python.exe -m pytest -q` — **21 passed**, one Starlette/httpx deprecation warning.
+- Isolated migration test: passed on an in-memory SQLite fixture; verified the original job row and all five added columns.
+- Local `data/ats.db` schema/row inspection: pending.
+- Read-only local database inspection: 10 tables, all expected job columns, 0 jobs, 2 resumes, 2 resume sections; no reset or row deletion was performed.
+- `git diff --check`: clean (Git reports only its standard LF-to-CRLF working-copy notice for `requirements-ml.txt`).
+
+## Blockers and limitations
+
+- No pre-existing frontend, notebooks, evaluation set, or project documentation found.
+- Existing `data/ats.db` is user data; any migration validation must use a temporary fixture and must not reset this database.
+- CPU-only model downloads may require network access and substantial storage; favor lazy optional model loading and deterministic fallbacks, and do not report unmeasured results.
+- `sentence-transformers` and pretrained MiniLM/cross-encoder weights are absent in `.venv`; default hybrid/reranking API mode returns HTTP 503 until explicitly installed/cached. Model-backed inference is therefore not yet verified on this machine.
+- Optional real MiniLM/cross-encoder inference is not measured because the package and model weights are not installed. Tests exercise the real retrieval/cache/scoring/reranking plumbing with injected deterministic encoders; BM25 and API persistence tests run against actual project code and SQLite fixtures.
+
+## Next steps
+
+1. Review and commit only identified project changes, excluding the pre-existing model backup artifact.
+2. Provision optional model package/weights explicitly, then measure CPU inference when network/storage allow.
+3. Continue with authentication, specialized agent workflow, retention/deletion, frontend, evaluations, and remaining documentation.

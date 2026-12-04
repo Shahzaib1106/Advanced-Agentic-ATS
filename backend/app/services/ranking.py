@@ -1,0 +1,390 @@
+"""Hybrid retrieval and evidence-based scoring for recruiter review.
+
+The MiniLM and cross-encoder weights are optional, local-only models. No model
+is downloaded implicitly. BM25 retrieval remains available as an explicit
+lexical-only mode when model dependencies or files are unavailable.
+"""
+
+import hashlib
+import json
+import math
+import re
+from collections import defaultdict
+
+import numpy as np
+from rank_bm25 import BM25Okapi
+
+from backend.app.database.models import ResumeEmbedding
+
+
+EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+CROSS_ENCODER_MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+DEFAULT_WEIGHTS = {
+    "required_skills": 0.35,
+    "semantic_relevance": 0.25,
+    "experience_relevance": 0.20,
+    "education": 0.10,
+    "preferred_skills": 0.10,
+}
+TOKEN_PATTERN = re.compile(r"[a-z0-9+#.]+", re.IGNORECASE)
+_dense_model = None
+_cross_encoder = None
+
+
+class ModelUnavailable(RuntimeError):
+    """An optional local model or its Python dependency is unavailable."""
+
+
+def _tokens(text: str) -> list[str]:
+    return [token.lower() for token in TOKEN_PATTERN.findall(text or "")]
+
+
+def _load_dense_model():
+    global _dense_model
+    if _dense_model is not None:
+        return _dense_model
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError as exc:
+        raise ModelUnavailable(
+            "Dense retrieval requires sentence-transformers. Install the optional "
+            "dependencies from requirements-ml.txt."
+        ) from exc
+    try:
+        _dense_model = SentenceTransformer(
+            EMBEDDING_MODEL_NAME,
+            device="cpu",
+            local_files_only=True,
+        )
+    except Exception as exc:
+        raise ModelUnavailable(
+            f"Local embedding weights for {EMBEDDING_MODEL_NAME} are unavailable. "
+            "Download/cache them explicitly before requesting hybrid retrieval."
+        ) from exc
+    return _dense_model
+
+
+def _load_cross_encoder():
+    global _cross_encoder
+    if _cross_encoder is not None:
+        return _cross_encoder
+    try:
+        from sentence_transformers import CrossEncoder
+    except ImportError as exc:
+        raise ModelUnavailable(
+            "Cross-encoder reranking requires sentence-transformers. Install the "
+            "optional dependencies from requirements-ml.txt."
+        ) from exc
+    try:
+        _cross_encoder = CrossEncoder(
+            CROSS_ENCODER_MODEL_NAME,
+            device="cpu",
+            automodel_args={"local_files_only": True},
+        )
+    except Exception as exc:
+        raise ModelUnavailable(
+            f"Local reranker weights for {CROSS_ENCODER_MODEL_NAME} are unavailable. "
+            "Download/cache them explicitly before requesting reranking."
+        ) from exc
+    return _cross_encoder
+
+
+def reciprocal_rank_fusion(rankings: list[list[int]], k: int = 60) -> list[tuple[int, float]]:
+    """Fuse ranked lists of candidate indices using standard RRF."""
+    scores: dict[int, float] = defaultdict(float)
+    for ranking in rankings:
+        for rank, item_id in enumerate(ranking, start=1):
+            scores[item_id] += 1.0 / (k + rank)
+    return sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))
+
+
+def _cosine(left, right) -> float:
+    denominator = float(np.linalg.norm(left) * np.linalg.norm(right))
+    if denominator == 0:
+        return 0.0
+    return float(np.dot(left, right) / denominator)
+
+
+def _dense_retrieve(query: str, resumes, db, encoder=None):
+    encoder = encoder or _load_dense_model()
+    cached: dict[object, np.ndarray] = {}
+    missing = []
+    hashes = {}
+    for index, resume in enumerate(resumes):
+        cache_key = resume.id if resume.id is not None else f"transient:{index}"
+        text = resume.extracted_text or ""
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        hashes[cache_key] = digest
+        row = db.query(ResumeEmbedding).filter_by(
+            resume_id=resume.id, model_name=EMBEDDING_MODEL_NAME
+        ).one_or_none() if db is not None and resume.id is not None else None
+        if row is not None and row.content_hash == digest:
+            cached[cache_key] = np.asarray(json.loads(row.embedding_json), dtype=np.float32)
+        else:
+            missing.append((resume, cache_key))
+
+    if missing:
+        vectors = encoder.encode(
+            [resume.extracted_text or "" for resume, _ in missing],
+            convert_to_numpy=True,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
+        for (resume, cache_key), vector in zip(missing, vectors):
+            vector = np.asarray(vector, dtype=np.float32)
+            cached[cache_key] = vector
+            if db is not None and resume.id is not None:
+                row = db.query(ResumeEmbedding).filter_by(
+                    resume_id=resume.id, model_name=EMBEDDING_MODEL_NAME
+                ).one_or_none()
+                if row is None:
+                    row = ResumeEmbedding(
+                        resume_id=resume.id,
+                        model_name=EMBEDDING_MODEL_NAME,
+                        content_hash=hashes[cache_key],
+                        dimensions=len(vector),
+                        embedding_json=json.dumps(vector.tolist()),
+                    )
+                    db.add(row)
+                else:
+                    row.content_hash = hashes[cache_key]
+                    row.dimensions = len(vector)
+                    row.embedding_json = json.dumps(vector.tolist())
+
+    query_vector = np.asarray(encoder.encode(
+        [query], convert_to_numpy=True, normalize_embeddings=True,
+        show_progress_bar=False,
+    )[0], dtype=np.float32)
+    scores = {
+        index: max(0.0, _cosine(
+            query_vector,
+            cached[resume.id if resume.id is not None else f"transient:{index}"],
+        ))
+        for index, resume in enumerate(resumes)
+    }
+    order = sorted(scores, key=lambda index: (-scores[index], index))
+    return scores, order
+
+
+def _bm25_retrieve(query: str, resumes):
+    tokenized = [_tokens(resume.extracted_text or "") or [""] for resume in resumes]
+    model = BM25Okapi(tokenized)
+    values = np.asarray(model.get_scores(_tokens(query)), dtype=float)
+    order = sorted(range(len(resumes)), key=lambda index: (-values[index], index))
+    return values, order
+
+
+def _rerank(query: str, resumes, candidate_indices: list[int], reranker=None):
+    reranker = reranker or _load_cross_encoder()
+    pairs = [[query, resumes[index].extracted_text or ""] for index in candidate_indices]
+    values = np.asarray(reranker.predict(pairs, show_progress_bar=False), dtype=float).reshape(-1)
+    if len(values) != len(candidate_indices):
+        raise RuntimeError("Cross-encoder returned an unexpected number of scores.")
+    probabilities = 1.0 / (1.0 + np.exp(-np.clip(values, -40, 40)))
+    return {index: float(score) for index, score in zip(candidate_indices, probabilities)}
+
+
+def _contains_term(text: str, term: str) -> bool:
+    return re.search(
+        r"(?<![a-z0-9+#])" + re.escape(term) + r"(?![a-z0-9+#])",
+        text,
+        flags=re.IGNORECASE,
+    ) is not None
+
+
+def _source_for(text: str, sections: list) -> dict:
+    normalized = text.casefold()
+    for section in sections:
+        if normalized and normalized in (section.content or "").casefold():
+            return {
+                "section_id": section.id,
+                "section_type": section.section_type,
+                "page_number": section.page_number,
+                "source_method": section.source_method,
+            }
+    return {}
+
+
+def _evidence(text: str, terms: list[str], kind: str, sections: list) -> list[dict]:
+    evidence = []
+    for term in terms:
+        match = re.search(
+            r"(?<![a-z0-9+#])" + re.escape(term) + r"(?![a-z0-9+#])",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if match is None:
+            continue
+        start = max(0, text.rfind("\n", 0, match.start()) + 1)
+        end = text.find("\n", match.end())
+        if end < 0:
+            end = len(text)
+        quote = text[start:end].strip()
+        evidence.append({
+            "type": kind,
+            "term": term,
+            "quote": quote,
+            "source": _source_for(quote, sections),
+        })
+    return evidence
+
+
+def _semantic_context(query: str, text: str, sections: list) -> dict | None:
+    """Return the most BM25-relevant literal resume line as context evidence."""
+    lines = [line.strip() for line in text.splitlines() if len(line.strip()) >= 12]
+    if not lines:
+        return None
+    query_tokens = _tokens(query)
+    corpus = [_tokens(line) or [""] for line in lines]
+    scores = np.asarray(BM25Okapi(corpus).get_scores(query_tokens), dtype=float)
+    best = int(np.argmax(scores))
+    if not query_tokens or scores[best] <= 0:
+        return None
+    return {
+        "type": "semantic_context",
+        "quote": lines[best],
+        "source": _source_for(lines[best], sections),
+        "retrieval_score": round(float(scores[best]), 6),
+    }
+
+
+def _experience(text: str, minimum: float | None, maximum: float | None):
+    if minimum is None and maximum is None:
+        return None, None
+    matches = list(re.finditer(
+        r"(\d+(?:\.\d+)?)\s*\+?\s*years?\b", text, re.IGNORECASE
+    ))
+    if not matches:
+        return 0.0, None
+    # Use the largest explicit numeric claim; no years are inferred from dates.
+    match = max(matches, key=lambda item: float(item.group(1)))
+    claimed = float(match.group(1))
+    if minimum is not None and claimed < minimum:
+        score = claimed / minimum if minimum else 1.0
+    elif maximum is not None and claimed > maximum:
+        score = maximum / claimed if claimed else 1.0
+    else:
+        score = 1.0
+    start = max(0, text.rfind("\n", 0, match.start()) + 1)
+    end = text.find("\n", match.end())
+    if end < 0:
+        end = len(text)
+    return min(1.0, score), {
+        "type": "experience",
+        "term": match.group(0),
+        "quote": text[start:end].strip(),
+    }
+
+
+def rank_candidates(
+    job,
+    resumes,
+    weights: dict | None = None,
+    *,
+    db=None,
+    sections_by_resume: dict[int, list] | None = None,
+    retrieval_mode: str = "hybrid",
+    rerank: bool = True,
+    rerank_top_k: int = 20,
+    dense_encoder=None,
+    cross_encoder=None,
+) -> list[dict]:
+    """Retrieve, rerank and score candidates with quotes from source text.
+
+    Dense mode requires locally cached MiniLM weights. TF-IDF or synthetic
+    embeddings are never substituted for the requested model.
+    """
+    configured = {**DEFAULT_WEIGHTS, **(weights or {})}
+    if set(configured) != set(DEFAULT_WEIGHTS):
+        raise ValueError("Weights may contain only the five documented criteria.")
+    if any(not math.isfinite(value) or value < 0 for value in configured.values()):
+        raise ValueError("Ranking weights must be finite and nonnegative.")
+    if sum(configured.values()) <= 0:
+        raise ValueError("At least one ranking weight must be greater than zero.")
+    if retrieval_mode not in {"hybrid", "bm25"}:
+        raise ValueError("retrieval_mode must be 'hybrid' or 'bm25'.")
+    if not resumes:
+        return []
+
+    required = [str(value).lower() for value in json.loads(job.required_skills or "[]")]
+    preferred = [str(value).lower() for value in json.loads(job.preferred_skills or "[]")]
+    education = [str(value).lower() for value in json.loads(job.education_requirements or "[]")]
+    descriptions = [resume.extracted_text or "" for resume in resumes]
+    query = " ".join([job.title, job.description, *required, *preferred])
+
+    _, bm25_order = _bm25_retrieve(query, resumes)
+    retrieval_orders = [bm25_order]
+    semantic_scores = {index: None for index in range(len(resumes))}
+    if retrieval_mode == "hybrid":
+        semantic_scores, dense_order = _dense_retrieve(query, resumes, db, dense_encoder)
+        retrieval_orders.append(dense_order)
+    fused = reciprocal_rank_fusion(retrieval_orders)
+    candidate_order = [index for index, _ in fused]
+
+    cross_scores = {}
+    if rerank:
+        cross_scores = _rerank(
+            query, resumes, candidate_order[:max(1, rerank_top_k)], cross_encoder
+        )
+
+    results = []
+    sections_by_resume = sections_by_resume or {}
+    for index, resume in enumerate(resumes):
+        text = descriptions[index]
+        normalized = text.lower()
+        required_hits = [term for term in required if _contains_term(normalized, term)]
+        preferred_hits = [term for term in preferred if _contains_term(normalized, term)]
+        education_hits = [term for term in education if term in normalized]
+        experience_score, experience_evidence = _experience(
+            text, job.min_experience_years, job.max_experience_years
+        )
+        semantic_score = cross_scores.get(index, semantic_scores[index])
+        components = {
+            "required_skills": len(required_hits) / len(required) if required else None,
+            "semantic_relevance": semantic_score,
+            "experience_relevance": experience_score,
+            "education": len(education_hits) / len(education) if education else None,
+            "preferred_skills": len(preferred_hits) / len(preferred) if preferred else None,
+        }
+        active = [key for key, value in components.items() if value is not None]
+        total_weight = sum(configured[key] for key in active)
+        score = (
+            sum(components[key] * configured[key] for key in active) / total_weight
+            if total_weight else 0.0
+        )
+        sections = sections_by_resume.get(resume.id, [])
+        evidence = (
+            _evidence(text, required_hits, "required_skill", sections)
+            + _evidence(text, preferred_hits, "preferred_skill", sections)
+            + _evidence(text, education_hits, "education", sections)
+        )
+        context_evidence = _semantic_context(query, text, sections)
+        if context_evidence:
+            evidence.append(context_evidence)
+        if experience_evidence:
+            experience_evidence["source"] = _source_for(experience_evidence["quote"], sections)
+            evidence.append(experience_evidence)
+        evidence.append({
+            "type": "retrieval", "method": "bm25_rrf" if retrieval_mode == "bm25" else "bm25_minilm_rrf",
+            "rrf_score": next(value for candidate, value in fused if candidate == index),
+        })
+        results.append({
+            "resume": resume,
+            "score": round(float(score), 6),
+            "breakdown": {
+                key: round(float(value), 6) if value is not None else None
+                for key, value in components.items()
+            },
+            "weights": configured,
+            "evidence": evidence,
+            "retrieval_method": "bm25_rrf" if retrieval_mode == "bm25" else "bm25_minilm_rrf",
+            "reranker": CROSS_ENCODER_MODEL_NAME if index in cross_scores else None,
+            "explanation": (
+                "Criteria scores use only explicit job requirements and resume text. "
+                "Evidence quotes link to parsed source sections where available. "
+                "Human review is required; the score is not a hiring decision."
+            ),
+        })
+
+    results.sort(key=lambda item: (-item["score"], item["resume"].id or 0))
+    return results

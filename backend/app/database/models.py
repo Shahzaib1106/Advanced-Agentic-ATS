@@ -1,4 +1,4 @@
-
+﻿
 from datetime import datetime, timezone
 
 from sqlalchemy import (
@@ -32,24 +32,35 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+
 class Job(Base):
     __tablename__ = "jobs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text)
+
     required_skills: Mapped[str] = mapped_column(Text, default="[]")
     preferred_skills: Mapped[str] = mapped_column(Text, default="[]")
 
-    min_experience_years: Mapped[float | None] = mapped_column(Float, nullable=True)
-    max_experience_years: Mapped[float | None] = mapped_column(Float, nullable=True)
+    min_experience_years: Mapped[float | None] = mapped_column(
+        Float, nullable=True
+    )
+    max_experience_years: Mapped[float | None] = mapped_column(
+        Float, nullable=True
+    )
+
     education_requirements: Mapped[str] = mapped_column(Text, default="[]")
     responsibilities: Mapped[str] = mapped_column(Text, default="[]")
     extraction_metadata: Mapped[str] = mapped_column(Text, default="{}")
 
     status: Mapped[str] = mapped_column(String(30), default="draft")
-    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
 
 
 class Resume(Base):
@@ -82,6 +93,21 @@ class ResumeSection(Base):
     page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_method: Mapped[str] = mapped_column(String(30))
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class ResumeEmbedding(Base):
+    __tablename__ = "resume_embeddings"
+    __table_args__ = (
+        UniqueConstraint("resume_id", "model_name", name="uq_resume_embedding_model"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id", ondelete="CASCADE"), index=True)
+    model_name: Mapped[str] = mapped_column(String(200))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    dimensions: Mapped[int] = mapped_column(Integer)
+    embedding_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
 class RankingRun(Base):
