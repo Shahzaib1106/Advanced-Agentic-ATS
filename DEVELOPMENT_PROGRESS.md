@@ -20,6 +20,7 @@ Updated: 4 December 2026
 - Next milestone: added six deterministic Planner/JD Extractor/Retriever/Ranking/Critic/Compliance agents, explicit fixed state order and iteration limits, per-stage persisted traces, failure traces, and run-detail trace visibility. These are transparent Python agents, not LLMs. Ranking API now executes through this orchestration.
 - Current milestone: implemented Argon2 password hashing, signed short-lived JWT login, CLI-only account provisioning, API authentication/role checks, Approval persistence, admin-only candidate deletion with staged file cleanup and dependency deletion, audit event listing, and retention-expiry preview. Added setup/API security documentation and deletion/auth tests.
 - Current milestone: added a Streamlit recruiter dashboard integrated with authenticated job, resume, ranking, review, model registry, and audit endpoints. It makes model limitations visible and displays literal evidence and score components.
+- Current milestone: added five notebook templates and an evaluation harness for BM25/dense/hybrid/reranked ablations, Recall@50, nDCG@10, MRR, bootstrap intervals, paired significance, p95 latency, explicit cost estimates, fairness exposure, and injection sensitivity. `EVALUATION_REPORT.md` records unavailable empirical results honestly.
 
 ## Verification
 
@@ -30,6 +31,7 @@ Updated: 4 December 2026
 - Agent workflow integration: full `.venv\Scripts\python.exe -m pytest -q` — **22 passed**, one Starlette/httpx deprecation warning. Includes six-stage trace ordering and failed-stage persistence.
 - Authentication/privacy integration: full `.venv\Scripts\python.exe -m pytest -q` — **27 passed**, one Starlette/httpx deprecation warning. Includes login, protected routes, role restrictions, approvals, audited deletion, dependency cleanup, and path traversal refusal.
 - Frontend integration: dashboard source compiled successfully and installed Streamlit/requests imports were verified; full test suite remains **27 passed**. No browser-driven UI test has been run.
+- Evaluation milestone: all five `.ipynb` files parse as nbformat 4 JSON and every code cell compiles. Full `.venv\Scripts\python.exe -m pytest -q`: **32 passed**, one Starlette/httpx deprecation warning. Evaluation metric tests use small synthetic fixtures strictly for implementation validation; empirical model results remain unavailable.
 - `git diff --check`: clean (Git prints only standard LF-to-CRLF notices for new text files).
 - Isolated migration test: passed on an in-memory SQLite fixture; verified the original job row and all five added columns.
 - Local `data/ats.db` schema/row inspection: pending.
@@ -46,6 +48,6 @@ Updated: 4 December 2026
 
 ## Next steps
 
-1. Commit and push the tested recruiter dashboard milestone, excluding the pre-existing model backup artifact.
-2. Continue with five notebooks, evaluation experiments, final report/demo/viva docs, and stronger retention automation.
-3. Provision optional pretrained weights only when storage/network conditions are suitable, then verify CPU inference and measure latency.
+1. Commit and push the tested evaluation/notebook milestone, excluding the pre-existing model backup artifact.
+2. Continue with formatted final report, formal testing report, database documentation, demo/viva material, and stronger retention automation.
+3. Provision optional pretrained weights and an authorized evaluation set before reporting empirical results.

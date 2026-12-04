@@ -35,8 +35,8 @@ Audit date: 4 December 2026. Scope: tracked and untracked project files in the r
 - Six deterministic specialized components now run through a fixed bounded state machine and persist stage traces/checkpoints; they are explicitly not autonomous LLM agents. Later work may add model-backed behavior only with clear labeling and controls.
 - Bearer authentication now protects recruiter APIs; human decisions create an `Approval` and actor-attributed audit event. Admin-only candidate deletion, audit listing, and retention-expiry reporting are implemented. Retention reporting is manual and there is no scheduled purge; auth secret rotation, rate limiting, and role administration beyond the CLI remain future work.
 - Schema migration is an ad-hoc additive startup check, not a versioned/reversible migration system. The legacy jobs migration has an isolated data-preservation test; the new embedding-cache table is created additively by SQLAlchemy `create_all`.
-- No notebooks, evaluation dataset, experiments, metrics, fairness or injection evaluations, or measured latency/cost results were present. Results must not be claimed without running experiments on suitable data.
-- Architecture, API, setup, audit, and progress documentation now exist. Database-specific documentation, testing/evaluation reports, final report, demo guide, and viva preparation remain.
+- Five notebook templates and a metrics/ablation harness now exist. No evaluation dataset or model weights are present, so no empirical ranking/fairness/injection/latency/cost results have been measured; see `EVALUATION_REPORT.md`.
+- README, architecture, API, setup, audit, evaluation-status, and progress documentation now exist. Database-specific documentation, formal testing report, final formatted report, demo guide, and viva preparation remain.
 - `requirements.txt` includes `rank-bm25`; `requirements-ml.txt` now declares optional `sentence-transformers`. Neither pretrained model weights nor the optional package is installed in the current `.venv`.
 
 ## Data and safety notes

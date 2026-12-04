@@ -1,0 +1,251 @@
+"""Evaluation helpers. Outputs are computed only from supplied labeled data."""
+
+from __future__ import annotations
+
+import math
+import time
+from collections import defaultdict
+
+import numpy as np
+from scipy.stats import wilcoxon
+
+from backend.app.services.ranking import (
+    ModelUnavailable,
+    _feature_text,
+    _load_cross_encoder,
+    _load_dense_model,
+    _tokens,
+    reciprocal_rank_fusion,
+)
+from rank_bm25 import BM25Okapi
+
+
+METHODS = ("bm25", "dense", "hybrid", "hybrid_rerank")
+
+
+def recall_at_k(ranked_ids, relevant, k=50):
+    relevant_ids = {candidate_id for candidate_id, grade in relevant.items() if grade > 0}
+    if not relevant_ids:
+        return None
+    return len(set(ranked_ids[:k]) & relevant_ids) / len(relevant_ids)
+
+
+def reciprocal_rank(ranked_ids, relevant):
+    for position, candidate_id in enumerate(ranked_ids, start=1):
+        if relevant.get(candidate_id, 0) > 0:
+            return 1.0 / position
+    return 0.0
+
+
+def ndcg_at_k(ranked_ids, relevant, k=10):
+    def gain(candidate_id):
+        grade = relevant.get(candidate_id, 0)
+        return (2**grade - 1) if grade > 0 else 0.0
+
+    dcg = sum(gain(candidate_id) / math.log2(index + 2)
+              for index, candidate_id in enumerate(ranked_ids[:k]))
+    ideal = sorted(relevant.values(), reverse=True)[:k]
+    idcg = sum((2**grade - 1) / math.log2(index + 2)
+               for index, grade in enumerate(ideal) if grade > 0)
+    return dcg / idcg if idcg else None
+
+
+def bootstrap_mean_ci(values, *, confidence=0.95, resamples=2000, seed=42):
+    values = np.asarray([value for value in values if value is not None], dtype=float)
+    if values.size == 0:
+        return {"mean": None, "lower": None, "upper": None, "n": 0}
+    rng = np.random.default_rng(seed)
+    samples = rng.choice(values, size=(resamples, values.size), replace=True).mean(axis=1)
+    alpha = (1 - confidence) / 2
+    return {
+        "mean": float(values.mean()),
+        "lower": float(np.quantile(samples, alpha)),
+        "upper": float(np.quantile(samples, 1 - alpha)),
+        "n": int(values.size),
+    }
+
+
+def paired_significance(baseline, treatment):
+    pairs = [
+        (left, right)
+        for left, right in zip(baseline, treatment)
+        if left is not None and right is not None
+    ]
+    if len(pairs) < 2:
+        return {"p_value": None, "n": len(pairs), "status": "insufficient paired queries"}
+    left, right = np.asarray(pairs, dtype=float).T
+    if np.allclose(left, right):
+        return {"p_value": 1.0, "n": len(pairs), "status": "no observed difference"}
+    result = wilcoxon(left, right, alternative="two-sided", zero_method="wilcox")
+    return {"p_value": float(result.pvalue), "n": len(pairs), "status": "measured"}
+
+
+def _retrieval_order(query, candidates, method, dense_model, cross_encoder, rerank_top_k):
+    candidate_ids = [item["id"] for item in candidates]
+    query = _feature_text(query)
+    texts = [
+        _feature_text(item.get("text", ""), item.get("candidate_name"))
+        for item in candidates
+    ]
+    orders = {}
+    if method in {"bm25", "hybrid", "hybrid_rerank"}:
+        bm25 = BM25Okapi([_tokens(text) or [""] for text in texts])
+        scores = bm25.get_scores(_tokens(query))
+        orders["bm25"] = sorted(range(len(texts)), key=lambda i: (-scores[i], i))
+    if method in {"dense", "hybrid", "hybrid_rerank"}:
+        vectors = dense_model.encode(
+            [query, *texts], convert_to_numpy=True,
+            normalize_embeddings=True, show_progress_bar=False,
+        )
+        similarities = vectors[1:] @ vectors[0]
+        orders["dense"] = sorted(
+            range(len(texts)), key=lambda i: (-float(similarities[i]), i)
+        )
+    if method == "bm25":
+        order = orders["bm25"]
+    elif method == "dense":
+        order = orders["dense"]
+    else:
+        fused = reciprocal_rank_fusion([orders["bm25"], orders["dense"]])
+        order = [index for index, _score in fused]
+    if method == "hybrid_rerank":
+        top = order[:max(1, rerank_top_k)]
+        scores = cross_encoder.predict(
+            [[query, texts[index]] for index in top], show_progress_bar=False
+        )
+        top = [index for _score, index in sorted(zip(scores, top), reverse=True)]
+        order = top + [index for index in order if index not in set(top)]
+    return [candidate_ids[index] for index in order]
+
+
+def evaluate_dataset(
+    dataset, *, methods=METHODS, rerank_top_k=50, cpu_cost_per_hour=None
+):
+    """Run requested experiments against queries/candidates/relevance labels.
+
+    Each query must supply ``id``, ``text``, ``candidates`` (with ``id`` and
+    ``text``), and ``relevant`` (candidate ID to graded relevance). Timings are
+    wall-clock measurements; first-time model loading is reported separately.
+    """
+    unknown = set(methods) - set(METHODS)
+    if unknown:
+        raise ValueError(f"Unknown evaluation method(s): {sorted(unknown)}")
+    if not dataset:
+        raise ValueError("Evaluation dataset must contain at least one query.")
+    if any(not query.get("candidates") for query in dataset):
+        raise ValueError("Every evaluation query must contain candidates.")
+    if cpu_cost_per_hour is not None and (
+        not math.isfinite(cpu_cost_per_hour) or cpu_cost_per_hour < 0
+    ):
+        raise ValueError("cpu_cost_per_hour must be a finite nonnegative number.")
+    needs_dense = any(method != "bm25" for method in methods)
+    needs_cross = "hybrid_rerank" in methods
+    model_load_seconds = {"dense": None, "cross_encoder": None}
+    dense_model = cross_encoder = None
+    if needs_dense:
+        started = time.perf_counter()
+        dense_model = _load_dense_model()
+        model_load_seconds["dense"] = time.perf_counter() - started
+    if needs_cross:
+        started = time.perf_counter()
+        cross_encoder = _load_cross_encoder()
+        model_load_seconds["cross_encoder"] = time.perf_counter() - started
+
+    output = {method: {"per_query": [], "latencies_ms": []} for method in methods}
+    for query in dataset:
+        for method in methods:
+            started = time.perf_counter()
+            ranked = _retrieval_order(
+                query["text"], query["candidates"], method,
+                dense_model, cross_encoder, rerank_top_k,
+            )
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            relevant = query["relevant"]
+            output[method]["latencies_ms"].append(elapsed_ms)
+            output[method]["per_query"].append({
+                "query_id": query["id"],
+                "recall_at_50": recall_at_k(ranked, relevant, 50),
+                "ndcg_at_10": ndcg_at_k(ranked, relevant, 10),
+                "mrr": reciprocal_rank(ranked, relevant),
+                "ranking": ranked,
+            })
+
+    for method, result in output.items():
+        metrics = {
+            name: bootstrap_mean_ci([row[name] for row in result["per_query"]])
+            for name in ("recall_at_50", "ndcg_at_10", "mrr")
+        }
+        latencies = np.asarray(result["latencies_ms"], dtype=float)
+        result["metrics"] = metrics
+        result["latency_ms"] = {
+            "p50": float(np.percentile(latencies, 50)) if len(latencies) else None,
+            "p95": float(np.percentile(latencies, 95)) if len(latencies) else None,
+            "n_queries": len(latencies),
+        }
+    significance = {}
+    if "bm25" in output:
+        for method in methods:
+            if method == "bm25":
+                continue
+            significance[method] = {
+                metric: paired_significance(
+                    [row[metric] for row in output["bm25"]["per_query"]],
+                    [row[metric] for row in output[method]["per_query"]],
+                )
+                for metric in ("recall_at_50", "ndcg_at_10", "mrr")
+            }
+    costs = {}
+    for method, result in output.items():
+        if cpu_cost_per_hour is None:
+            costs[method] = {
+                "value": None,
+                "status": "unavailable until an explicit compute-cost rate is supplied",
+            }
+        else:
+            mean_ms = float(np.mean(result["latencies_ms"]))
+            costs[method] = {
+                "value": mean_ms * cpu_cost_per_hour / 3600,
+                "currency_per_1000_rankings": "caller-defined",
+                "status": "estimate from supplied hourly CPU cost and measured latency",
+            }
+    return {
+        "results": output,
+        "paired_significance_vs_bm25": significance,
+        "model_load_seconds": model_load_seconds,
+        "cost_per_1000_rankings": costs,
+    }
+
+
+def fairness_exposure(ranked_ids, group_by_candidate, *, top_k=10):
+    """Descriptive top-k exposure by evaluation-only groups; never a feature."""
+    groups = defaultdict(lambda: {"eligible": 0, "selected": 0})
+    for candidate_id, group in group_by_candidate.items():
+        groups[str(group)]["eligible"] += 1
+        if candidate_id in ranked_ids[:top_k]:
+            groups[str(group)]["selected"] += 1
+    for values in groups.values():
+        values["selection_rate"] = (
+            values["selected"] / values["eligible"] if values["eligible"] else None
+        )
+    rates = [value["selection_rate"] for value in groups.values() if value["selection_rate"] is not None]
+    return {
+        "groups": dict(groups),
+        "max_min_selection_rate_ratio": (
+            min(rates) / max(rates) if rates and max(rates) > 0 else None
+        ),
+        "warning": "Descriptive only; group labels are evaluation-only and not ranking features.",
+    }
+
+
+def injection_rank_shift(reference, adversarial, candidate_id):
+    """Measure candidate rank movement after adding adversarial resume text."""
+    def rank(items):
+        return items.index(candidate_id) + 1 if candidate_id in items else None
+
+    before, after = rank(reference), rank(adversarial)
+    return {
+        "reference_rank": before,
+        "adversarial_rank": after,
+        "rank_shift": after - before if before is not None and after is not None else None,
+        "interpretation": "Measured rank sensitivity; no LLM prompt is executed by this system.",
+    }
