@@ -188,6 +188,40 @@ def test_explainable_scores_include_original_quote_and_source_section():
     )
 
 
+def test_contact_and_protected_detail_lines_do_not_change_ranking_features():
+    text = """Jordan Candidate
+Email: jordan@example.test
+Date of birth: 1990-01-01
+Gender: Female
+Home address: 123 Example Road
+Python and FastAPI developer.
+Bachelor's degree.
+3 years experience."""
+    private_resume = _resume("Jordan Candidate", text)
+    clean_resume = _resume(
+        "Another Candidate",
+        "Python and FastAPI developer.\nBachelor's degree.\n3 years experience.",
+    )
+    encoder = TinyEncoder()
+
+    private_result = rank_candidates(
+        _job(), [private_resume], retrieval_mode="hybrid", rerank=False,
+        dense_encoder=encoder,
+    )[0]
+    clean_result = rank_candidates(
+        _job(), [clean_resume], retrieval_mode="hybrid", rerank=False,
+        dense_encoder=encoder,
+    )[0]
+
+    assert private_result["score"] == clean_result["score"]
+    assert private_result["breakdown"] == clean_result["breakdown"]
+    assert all("jordan@example.test" not in call_text.lower()
+               for batch in encoder.calls for call_text in batch)
+    assert all("female" not in call_text.lower()
+               for batch in encoder.calls for call_text in batch)
+    assert any("FastAPI" in item.get("quote", "") for item in private_result["evidence"])
+
+
 def test_ranking_api_persists_run_results_and_human_review(ranking_client, ranking_db):
     job = _job()
     resume = _resume("Taylor Candidate", "Python and FastAPI developer.")

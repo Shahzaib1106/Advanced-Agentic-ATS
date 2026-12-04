@@ -27,6 +27,19 @@ DEFAULT_WEIGHTS = {
     "preferred_skills": 0.10,
 }
 TOKEN_PATTERN = re.compile(r"[a-z0-9+#.]+", re.IGNORECASE)
+PROTECTED_LINE = re.compile(
+    r"\b(?:date of birth|birth date|born|age|gender|gender identity|sex|race|ethnicity|"
+    r"religion|nationality|national origin|citizenship|marital status|disability|"
+    r"sexual orientation|"
+    r"pronouns|veteran status|pregnan(?:t|cy))\b",
+    re.IGNORECASE,
+)
+CONTACT_LINE = re.compile(
+    r"^\s*(?:e-?mail|phone|mobile|telephone|address|home address)\s*[:|]",
+    re.IGNORECASE,
+)
+EMAIL_PATTERN = re.compile(r"\b[\w.+%-]+@[\w.-]+\.[A-Za-z]{2,}\b")
+PHONE_PATTERN = re.compile(r"(?<!\w)(?:\+?\d[\d ().-]{7,}\d)(?!\w)")
 _dense_model = None
 _cross_encoder = None
 
@@ -37,6 +50,27 @@ class ModelUnavailable(RuntimeError):
 
 def _tokens(text: str) -> list[str]:
     return [token.lower() for token in TOKEN_PATTERN.findall(text or "")]
+
+
+def _feature_text(text: str, candidate_name: str | None = None) -> str:
+    if candidate_name:
+        text = re.sub(re.escape(candidate_name), " ", text, flags=re.IGNORECASE)
+    text = EMAIL_PATTERN.sub(" ", text)
+    text = PHONE_PATTERN.sub(" ", text)
+    eligible_lines = []
+    for line in text.splitlines():
+        if CONTACT_LINE.search(line) or PROTECTED_LINE.search(line):
+            continue
+        eligible_lines.append(line)
+    return "\n".join(eligible_lines)
+
+
+def ranking_text(resume) -> str:
+    """Return feature text without explicit contact/protected-detail lines.
+
+    Evidence is extracted separately from the unmodified resume text.
+    """
+    return _feature_text(resume.extracted_text or "", resume.candidate_name)
 
 
 def _load_dense_model():
@@ -105,15 +139,14 @@ def _cosine(left, right) -> float:
     return float(np.dot(left, right) / denominator)
 
 
-def _dense_retrieve(query: str, resumes, db, encoder=None):
+def _dense_retrieve(query: str, resumes, texts, db, encoder=None):
     encoder = encoder or _load_dense_model()
     cached: dict[object, np.ndarray] = {}
     missing = []
     hashes = {}
-    for index, resume in enumerate(resumes):
+    for index, (resume, feature_text) in enumerate(zip(resumes, texts)):
         cache_key = resume.id if resume.id is not None else f"transient:{index}"
-        text = resume.extracted_text or ""
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256((resume.extracted_text or "").encode("utf-8")).hexdigest()
         hashes[cache_key] = digest
         row = db.query(ResumeEmbedding).filter_by(
             resume_id=resume.id, model_name=EMBEDDING_MODEL_NAME
@@ -121,16 +154,16 @@ def _dense_retrieve(query: str, resumes, db, encoder=None):
         if row is not None and row.content_hash == digest:
             cached[cache_key] = np.asarray(json.loads(row.embedding_json), dtype=np.float32)
         else:
-            missing.append((resume, cache_key))
+            missing.append((resume, cache_key, feature_text))
 
     if missing:
         vectors = encoder.encode(
-            [resume.extracted_text or "" for resume, _ in missing],
+            [feature_text for _resume, _key, feature_text in missing],
             convert_to_numpy=True,
             normalize_embeddings=True,
             show_progress_bar=False,
         )
-        for (resume, cache_key), vector in zip(missing, vectors):
+        for (resume, cache_key, _feature_text), vector in zip(missing, vectors):
             vector = np.asarray(vector, dtype=np.float32)
             cached[cache_key] = vector
             if db is not None and resume.id is not None:
@@ -166,17 +199,17 @@ def _dense_retrieve(query: str, resumes, db, encoder=None):
     return scores, order
 
 
-def _bm25_retrieve(query: str, resumes):
-    tokenized = [_tokens(resume.extracted_text or "") or [""] for resume in resumes]
+def _bm25_retrieve(query: str, texts):
+    tokenized = [_tokens(text) or [""] for text in texts]
     model = BM25Okapi(tokenized)
     values = np.asarray(model.get_scores(_tokens(query)), dtype=float)
-    order = sorted(range(len(resumes)), key=lambda index: (-values[index], index))
+    order = sorted(range(len(texts)), key=lambda index: (-values[index], index))
     return values, order
 
 
-def _rerank(query: str, resumes, candidate_indices: list[int], reranker=None):
+def _rerank(query: str, texts, candidate_indices: list[int], reranker=None):
     reranker = reranker or _load_cross_encoder()
-    pairs = [[query, resumes[index].extracted_text or ""] for index in candidate_indices]
+    pairs = [[query, texts[index]] for index in candidate_indices]
     values = np.asarray(reranker.predict(pairs, show_progress_bar=False), dtype=float).reshape(-1)
     if len(values) != len(candidate_indices):
         raise RuntimeError("Cross-encoder returned an unexpected number of scores.")
@@ -309,14 +342,17 @@ def rank_candidates(
     required = [str(value).lower() for value in json.loads(job.required_skills or "[]")]
     preferred = [str(value).lower() for value in json.loads(job.preferred_skills or "[]")]
     education = [str(value).lower() for value in json.loads(job.education_requirements or "[]")]
-    descriptions = [resume.extracted_text or "" for resume in resumes]
-    query = " ".join([job.title, job.description, *required, *preferred])
+    source_texts = [resume.extracted_text or "" for resume in resumes]
+    descriptions = [ranking_text(resume) for resume in resumes]
+    query = _feature_text(" ".join([job.title, job.description, *required, *preferred]))
 
-    _, bm25_order = _bm25_retrieve(query, resumes)
+    _, bm25_order = _bm25_retrieve(query, descriptions)
     retrieval_orders = [bm25_order]
     semantic_scores = {index: None for index in range(len(resumes))}
     if retrieval_mode == "hybrid":
-        semantic_scores, dense_order = _dense_retrieve(query, resumes, db, dense_encoder)
+        semantic_scores, dense_order = _dense_retrieve(
+            query, resumes, descriptions, db, dense_encoder
+        )
         retrieval_orders.append(dense_order)
     fused = reciprocal_rank_fusion(retrieval_orders)
     candidate_order = [index for index, _ in fused]
@@ -324,13 +360,14 @@ def rank_candidates(
     cross_scores = {}
     if rerank:
         cross_scores = _rerank(
-            query, resumes, candidate_order[:max(1, rerank_top_k)], cross_encoder
+            query, descriptions, candidate_order[:max(1, rerank_top_k)], cross_encoder
         )
 
     results = []
     sections_by_resume = sections_by_resume or {}
     for index, resume in enumerate(resumes):
         text = descriptions[index]
+        source_text = source_texts[index]
         normalized = text.lower()
         required_hits = [term for term in required if _contains_term(normalized, term)]
         preferred_hits = [term for term in preferred if _contains_term(normalized, term)]
@@ -354,9 +391,9 @@ def rank_candidates(
         )
         sections = sections_by_resume.get(resume.id, [])
         evidence = (
-            _evidence(text, required_hits, "required_skill", sections)
-            + _evidence(text, preferred_hits, "preferred_skill", sections)
-            + _evidence(text, education_hits, "education", sections)
+            _evidence(source_text, required_hits, "required_skill", sections)
+            + _evidence(source_text, preferred_hits, "preferred_skill", sections)
+            + _evidence(source_text, education_hits, "education", sections)
         )
         context_evidence = _semantic_context(query, text, sections)
         if context_evidence:

@@ -30,6 +30,7 @@ Audit date: 4 December 2026. Scope: tracked and untracked project files in the r
 - No working recruiter frontend or frontend/backend integration.
 - Persistent model registry list/register endpoints are implemented at `/api/v1/models`.
 - Candidate ranking endpoints and persistence now exist. BM25, optional local MiniLM dense retrieval, RRF, optional local cross-encoder reranking, configurable explainable scoring, and source-section evidence are implemented. BM25-only mode works without model files.
+- Explicit candidate names, emails, phone numbers, contact fields, and lines containing protected-attribute details are removed from ranking/retrieval feature text. Evidence quotes still come from the original parsed resume sections.
 - Optional sentence-transformers package and model weights are not installed/cached in the current `.venv`; hybrid dense and cross-encoder paths are tested with deterministic injected encoders but require explicit local model setup to run real pretrained inference.
 - Agent-related tables exist, but no specialized agents, state machine, checkpoints, execution loop, or trace-producing orchestration were found.
 - Ranking review decisions and ranking audit entries are recorded through demo endpoints, but these endpoints do not yet authenticate reviewers. A secured approval workflow, general audit service, retention controls, and candidate deletion are still missing.
