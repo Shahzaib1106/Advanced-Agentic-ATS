@@ -5,9 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.agents.workflow import (
+    WorkflowContext,
+    WorkflowError,
+    execute_ranking_workflow,
+)
 from backend.app.database.database import get_db
 from backend.app.database.models import (
     AuditLog,
+    AgentTrace,
     Job,
     RankingResult,
     RankingRun,
@@ -15,7 +21,7 @@ from backend.app.database.models import (
     ResumeSection,
 )
 from backend.app.schemas.ranking import HumanDecision, RankingRequest
-from backend.app.services.ranking import DEFAULT_WEIGHTS, ModelUnavailable, rank_candidates
+from backend.app.services.ranking import DEFAULT_WEIGHTS, ModelUnavailable
 
 
 router = APIRouter(tags=["Rankings"])
@@ -30,6 +36,9 @@ def create_ranking(job_id: int, payload: RankingRequest, db: Session = Depends(g
     resumes = db.scalars(
         select(Resume).where(Resume.parsing_status == "completed")
     ).all()
+    run = RankingRun(job_id=job.id, status="running")
+    db.add(run)
+    db.flush()
     try:
         sections = db.scalars(
             select(ResumeSection).where(
@@ -39,24 +48,37 @@ def create_ranking(job_id: int, payload: RankingRequest, db: Session = Depends(g
         sections_by_resume = {}
         for section in sections:
             sections_by_resume.setdefault(section.resume_id, []).append(section)
-        ranked = rank_candidates(
-            job,
-            resumes,
-            payload.weights,
+        ranked = execute_ranking_workflow(WorkflowContext(
+            job=job,
+            resumes=resumes,
             db=db,
+            ranking_run_id=run.id,
             sections_by_resume=sections_by_resume,
+            weights=payload.weights,
             retrieval_mode=payload.retrieval_mode,
             rerank=payload.rerank,
             rerank_top_k=payload.rerank_top_k,
-        )
+        ))
     except ModelUnavailable as exc:
+        run.status = "failed"
+        run.completed_at = datetime.now(timezone.utc)
+        db.commit()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except ValueError as exc:
+    except (ValueError, WorkflowError) as exc:
+        run.status = "failed"
+        run.completed_at = datetime.now(timezone.utc)
+        db.commit()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        run.status = "failed"
+        run.completed_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(
+            status_code=500,
+            detail="Ranking workflow failed; inspect the run traces.",
+        ) from exc
 
-    run = RankingRun(job_id=job.id, status="completed")
-    db.add(run)
-    db.flush()
+    run.status = "completed"
     response_results = []
     for rank, item in enumerate(ranked, start=1):
         resume = item["resume"]
@@ -120,10 +142,26 @@ def get_ranking(run_id: int, db: Session = Depends(get_db)):
         .where(RankingResult.ranking_run_id == run_id)
         .order_by(RankingResult.rank)
     ).all()
+    traces = db.scalars(
+        select(AgentTrace)
+        .where(AgentTrace.ranking_run_id == run_id)
+        .order_by(AgentTrace.id)
+    ).all()
     return {
         "run_id": run.id,
         "job_id": run.job_id,
         "status": run.status,
+        "traces": [
+            {
+                "agent": trace.agent_name,
+                "state": trace.state,
+                "status": trace.status,
+                "input_summary": json.loads(trace.input_summary or "{}"),
+                "output_summary": json.loads(trace.output_summary or "{}"),
+                "duration_ms": trace.duration_ms,
+            }
+            for trace in traces
+        ],
         "results": [
             {
                 "result_id": result.id,

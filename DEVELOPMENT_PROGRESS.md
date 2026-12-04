@@ -17,13 +17,16 @@ Updated: 4 December 2026
 - Added ranking start/detail endpoints and human decision recording; ranking runs/results and audit entries persist in existing tables. Added API and architecture docs for model setup, retrieval modes, scoring, and limits.
 - Added tests covering BM25, RRF, dense-encoder plumbing/cache/invalidation, cross-encoder reranking plumbing, weighted scoring, source evidence, API persistence, and clear HTTP 503 model-unavailable behavior.
 - Follow-up policy fix: ranking features now exclude candidate names, email/phone/contact lines, and lines explicitly identifying age, gender, race, ethnicity, religion, nationality, disability, marital status, pronouns, veteran status, pregnancy, and similar protected details. Evidence continues to reference the original resume text. Added a regression test proving such details do not change scores.
+- Next milestone: added six deterministic Planner/JD Extractor/Retriever/Ranking/Critic/Compliance agents, explicit fixed state order and iteration limits, per-stage persisted traces, failure traces, and run-detail trace visibility. These are transparent Python agents, not LLMs. Ranking API now executes through this orchestration.
 
 ## Verification
 
 - Baseline: `.venv\Scripts\python.exe -m pytest -q` — 7 passed, 5 failed (expected before the fixes above).
 - Post-fix full suite before ranking work: `.venv\Scripts\python.exe -m pytest -q` — **14 passed**, one Starlette/httpx deprecation warning.
 - Ranking milestone full suite before the protected-detail follow-up: `.venv\Scripts\python.exe -m pytest -q` — **21 passed**, one Starlette/httpx deprecation warning.
-- Protected-detail regression: `.venv\Scripts\python.exe -m pytest tests/unit/test_ranking.py -q` — **8 passed**, one Starlette/httpx deprecation warning. Full suite after this follow-up: pending.
+- Protected-detail regression: `.venv\Scripts\python.exe -m pytest tests/unit/test_ranking.py -q` — **8 passed**, one Starlette/httpx deprecation warning.
+- Agent workflow integration: full `.venv\Scripts\python.exe -m pytest -q` — **22 passed**, one Starlette/httpx deprecation warning. Includes six-stage trace ordering and failed-stage persistence.
+- `git diff --check`: clean (Git prints only standard LF-to-CRLF notices for new text files).
 - Isolated migration test: passed on an in-memory SQLite fixture; verified the original job row and all five added columns.
 - Local `data/ats.db` schema/row inspection: pending.
 - Read-only local database inspection: 10 tables, all expected job columns, 0 jobs, 2 resumes, 2 resume sections; no reset or row deletion was performed.
@@ -39,6 +42,6 @@ Updated: 4 December 2026
 
 ## Next steps
 
-1. Run the complete suite and diff checks for the protected-detail follow-up, then push the follow-up commit.
-2. Provision optional model package/weights explicitly, then measure CPU inference when network/storage allow.
-3. Continue with authentication, specialized agent workflow, retention/deletion, frontend, evaluations, and remaining documentation.
+1. Commit and push the tested six-agent workflow integration.
+2. Continue with authenticated human approvals, privacy/retention/deletion, recruiter UI, evaluation notebooks/experiments, and remaining docs.
+3. Provision optional pretrained weights only when storage/network conditions are suitable, then verify CPU inference and measure latency.

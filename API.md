@@ -21,7 +21,7 @@ Response includes run ID, rank, normalized score, component breakdown, configure
 
 ## Read a run
 
-`GET /api/v1/rankings/{run_id}` returns persisted results and evidence.
+`GET /api/v1/rankings/{run_id}` returns persisted results, evidence, and the six workflow stage traces. Failed runs retain a failed-stage trace and a `failed` status.
 
 ## Record a human review
 

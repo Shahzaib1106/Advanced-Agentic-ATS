@@ -309,24 +309,51 @@ def _experience(text: str, minimum: float | None, maximum: float | None):
     }
 
 
-def rank_candidates(
-    job,
-    resumes,
-    weights: dict | None = None,
-    *,
-    db=None,
-    sections_by_resume: dict[int, list] | None = None,
-    retrieval_mode: str = "hybrid",
-    rerank: bool = True,
-    rerank_top_k: int = 20,
-    dense_encoder=None,
-    cross_encoder=None,
+def retrieve_candidates(
+    job, resumes, *, db=None, retrieval_mode="hybrid", rerank=True,
+    rerank_top_k=20, dense_encoder=None, cross_encoder=None,
 ) -> list[dict]:
-    """Retrieve, rerank and score candidates with quotes from source text.
+    """Run lexical/dense retrieval, RRF and optional top-k reranking."""
+    if retrieval_mode not in {"hybrid", "bm25"}:
+        raise ValueError("retrieval_mode must be 'hybrid' or 'bm25'.")
+    if not resumes:
+        return []
+    required = json.loads(job.required_skills or "[]")
+    preferred = json.loads(job.preferred_skills or "[]")
+    query = _feature_text(" ".join([job.title, job.description, *required, *preferred]))
+    feature_texts = [ranking_text(resume) for resume in resumes]
+    _, bm25_order = _bm25_retrieve(query, feature_texts)
+    orders = [bm25_order]
+    semantic_scores = {index: None for index in range(len(resumes))}
+    if retrieval_mode == "hybrid":
+        semantic_scores, dense_order = _dense_retrieve(
+            query, resumes, feature_texts, db, dense_encoder
+        )
+        orders.append(dense_order)
+    fused = reciprocal_rank_fusion(orders)
+    fused_scores = dict(fused)
+    candidate_order = [index for index, _ in fused]
+    cross_scores = {}
+    if rerank:
+        cross_scores = _rerank(
+            query, feature_texts, candidate_order[:max(1, rerank_top_k)], cross_encoder
+        )
+    retrieval_method = "bm25_rrf" if retrieval_mode == "bm25" else "bm25_minilm_rrf"
+    return [
+        {
+            "resume": resume,
+            "feature_text": feature_texts[index],
+            "semantic_score": cross_scores.get(index, semantic_scores[index]),
+            "rrf_score": fused_scores[index],
+            "retrieval_method": retrieval_method,
+            "reranker": CROSS_ENCODER_MODEL_NAME if index in cross_scores else None,
+        }
+        for index, resume in enumerate(resumes)
+    ]
 
-    Dense mode requires locally cached MiniLM weights. TF-IDF or synthetic
-    embeddings are never substituted for the requested model.
-    """
+
+def score_candidates(job, candidates, weights=None, sections_by_resume=None) -> list[dict]:
+    """Score retrieved candidates against explicit job criteria and cite text."""
     configured = {**DEFAULT_WEIGHTS, **(weights or {})}
     if set(configured) != set(DEFAULT_WEIGHTS):
         raise ValueError("Weights may contain only the five documented criteria.")
@@ -334,40 +361,16 @@ def rank_candidates(
         raise ValueError("Ranking weights must be finite and nonnegative.")
     if sum(configured.values()) <= 0:
         raise ValueError("At least one ranking weight must be greater than zero.")
-    if retrieval_mode not in {"hybrid", "bm25"}:
-        raise ValueError("retrieval_mode must be 'hybrid' or 'bm25'.")
-    if not resumes:
-        return []
-
     required = [str(value).lower() for value in json.loads(job.required_skills or "[]")]
     preferred = [str(value).lower() for value in json.loads(job.preferred_skills or "[]")]
     education = [str(value).lower() for value in json.loads(job.education_requirements or "[]")]
-    source_texts = [resume.extracted_text or "" for resume in resumes]
-    descriptions = [ranking_text(resume) for resume in resumes]
-    query = _feature_text(" ".join([job.title, job.description, *required, *preferred]))
-
-    _, bm25_order = _bm25_retrieve(query, descriptions)
-    retrieval_orders = [bm25_order]
-    semantic_scores = {index: None for index in range(len(resumes))}
-    if retrieval_mode == "hybrid":
-        semantic_scores, dense_order = _dense_retrieve(
-            query, resumes, descriptions, db, dense_encoder
-        )
-        retrieval_orders.append(dense_order)
-    fused = reciprocal_rank_fusion(retrieval_orders)
-    candidate_order = [index for index, _ in fused]
-
-    cross_scores = {}
-    if rerank:
-        cross_scores = _rerank(
-            query, descriptions, candidate_order[:max(1, rerank_top_k)], cross_encoder
-        )
-
-    results = []
     sections_by_resume = sections_by_resume or {}
-    for index, resume in enumerate(resumes):
-        text = descriptions[index]
-        source_text = source_texts[index]
+    query = _feature_text(" ".join([job.title, job.description, *required, *preferred]))
+    results = []
+    for candidate in candidates:
+        resume = candidate["resume"]
+        source_text = resume.extracted_text or ""
+        text = candidate["feature_text"]
         normalized = text.lower()
         required_hits = [term for term in required if _contains_term(normalized, term)]
         preferred_hits = [term for term in preferred if _contains_term(normalized, term)]
@@ -375,35 +378,32 @@ def rank_candidates(
         experience_score, experience_evidence = _experience(
             text, job.min_experience_years, job.max_experience_years
         )
-        semantic_score = cross_scores.get(index, semantic_scores[index])
         components = {
             "required_skills": len(required_hits) / len(required) if required else None,
-            "semantic_relevance": semantic_score,
+            "semantic_relevance": candidate["semantic_score"],
             "experience_relevance": experience_score,
             "education": len(education_hits) / len(education) if education else None,
             "preferred_skills": len(preferred_hits) / len(preferred) if preferred else None,
         }
         active = [key for key, value in components.items() if value is not None]
         total_weight = sum(configured[key] for key in active)
-        score = (
-            sum(components[key] * configured[key] for key in active) / total_weight
-            if total_weight else 0.0
-        )
+        score = sum(components[key] * configured[key] for key in active) / total_weight if total_weight else 0.0
         sections = sections_by_resume.get(resume.id, [])
         evidence = (
             _evidence(source_text, required_hits, "required_skill", sections)
             + _evidence(source_text, preferred_hits, "preferred_skill", sections)
             + _evidence(source_text, education_hits, "education", sections)
         )
-        context_evidence = _semantic_context(query, text, sections)
-        if context_evidence:
-            evidence.append(context_evidence)
+        context = _semantic_context(query, text, sections)
+        if context:
+            evidence.append(context)
         if experience_evidence:
             experience_evidence["source"] = _source_for(experience_evidence["quote"], sections)
             evidence.append(experience_evidence)
         evidence.append({
-            "type": "retrieval", "method": "bm25_rrf" if retrieval_mode == "bm25" else "bm25_minilm_rrf",
-            "rrf_score": next(value for candidate, value in fused if candidate == index),
+            "type": "retrieval",
+            "method": candidate["retrieval_method"],
+            "rrf_score": candidate["rrf_score"],
         })
         results.append({
             "resume": resume,
@@ -414,14 +414,28 @@ def rank_candidates(
             },
             "weights": configured,
             "evidence": evidence,
-            "retrieval_method": "bm25_rrf" if retrieval_mode == "bm25" else "bm25_minilm_rrf",
-            "reranker": CROSS_ENCODER_MODEL_NAME if index in cross_scores else None,
+            "retrieval_method": candidate["retrieval_method"],
+            "reranker": candidate["reranker"],
             "explanation": (
-                "Criteria scores use only explicit job requirements and resume text. "
-                "Evidence quotes link to parsed source sections where available. "
+                "Criteria scores use explicit job requirements and filtered resume text. "
+                "Evidence quotes link to original parsed sections where available. "
                 "Human review is required; the score is not a hiring decision."
             ),
         })
-
     results.sort(key=lambda item: (-item["score"], item["resume"].id or 0))
     return results
+
+
+def rank_candidates(
+    job, resumes, weights: dict | None = None, *, db=None,
+    sections_by_resume: dict[int, list] | None = None,
+    retrieval_mode: str = "hybrid", rerank: bool = True,
+    rerank_top_k: int = 20, dense_encoder=None, cross_encoder=None,
+) -> list[dict]:
+    """Compatibility wrapper around separate retrieval and ranking stages."""
+    candidates = retrieve_candidates(
+        job, resumes, db=db, retrieval_mode=retrieval_mode, rerank=rerank,
+        rerank_top_k=rerank_top_k, dense_encoder=dense_encoder,
+        cross_encoder=cross_encoder,
+    )
+    return score_candidates(job, candidates, weights, sections_by_resume)

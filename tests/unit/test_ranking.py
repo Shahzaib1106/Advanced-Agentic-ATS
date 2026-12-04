@@ -8,7 +8,14 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.app.database.database import Base, get_db
-from backend.app.database.models import Job, RankingResult, Resume, ResumeSection
+from backend.app.database.models import (
+    AgentTrace,
+    Job,
+    RankingResult,
+    RankingRun,
+    Resume,
+    ResumeSection,
+)
 from backend.app.main import app
 from backend.app.services import ranking
 from backend.app.services.ranking import rank_candidates, reciprocal_rank_fusion
@@ -243,6 +250,16 @@ def test_ranking_api_persists_run_results_and_human_review(ranking_client, ranki
     detail = ranking_client.get(f"/api/v1/rankings/{payload['run_id']}")
     assert detail.status_code == 200
     assert detail.json()["results"][0]["result_id"] == result_id
+    traces = detail.json()["traces"]
+    assert [trace["agent"] for trace in traces] == [
+        "Planner Agent",
+        "JD Extractor Agent",
+        "Retriever Agent",
+        "Ranking Agent",
+        "Critic Agent",
+        "Compliance Agent",
+    ]
+    assert all(trace["status"] == "completed" for trace in traces)
     assert ranking_db.query(RankingResult).count() == 1
 
 
@@ -261,6 +278,13 @@ def test_hybrid_api_reports_missing_local_model(ranking_client, ranking_db, monk
 
     assert response.status_code == 503
     assert "Local MiniLM weights" in response.json()["detail"]
+    failed_run = ranking_db.query(RankingRun).one()
+    failed_traces = ranking_db.query(AgentTrace).order_by(AgentTrace.id).all()
+    assert failed_run.status == "failed"
+    assert [trace.agent_name for trace in failed_traces] == [
+        "Planner Agent", "JD Extractor Agent", "Retriever Agent"
+    ]
+    assert failed_traces[-1].status == "failed"
 
 
 def test_missing_dense_model_has_clear_error(monkeypatch):

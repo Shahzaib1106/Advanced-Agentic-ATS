@@ -2,6 +2,10 @@
 
 The application is a Python modular monolith. FastAPI exposes resume, job, model registry, and ranking endpoints. SQLAlchemy stores jobs, resumes, extracted resume sections, ranking runs/results, cached embeddings, model registry records, and audit events in SQLite.
 
+## Agent workflow
+
+Ranking runs pass through six deterministic agents: Planner, JD Extractor, Retriever, Ranking, Critic, and Compliance. The state sequence is fixed, each stage runs once, critic validation is bounded to one pass, and each stage writes a checkpoint/trace to `agent_traces`. `GET /api/v1/rankings/{run_id}` includes those traces. The agents are ordinary Python components with structured inputs/outputs; they do not use an LLM or act autonomously. Compliance marks every result for human review and verifies that only the five allowlisted score dimensions are used.
+
 ## Ranking pipeline
 
 1. Job fields are extracted heuristically or supplied/overridden by the recruiter.
