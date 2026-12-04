@@ -35,13 +35,12 @@ Updated: 4 December 2026
 - Documentation milestone: added database/testing/limitations/demo/viva guides and generated `FINAL_PROJECT_REPORT.docx`. Verified A4 dimensions, 1-inch margins, Times New Roman runs, 1.5 spacing, and black text through python-docx inspection. Updated this audit to remove stale initial-state/future-work statements and linked the deliverables from README.
 - `git diff --check`: clean (Git prints only standard LF-to-CRLF notices for new text files).
 - Isolated migration test: passed on an in-memory SQLite fixture; verified the original job row and all five added columns.
-- Local `data/ats.db` schema/row inspection: pending.
 - Read-only local database inspection: 10 tables, all expected job columns, 0 jobs, 2 resumes, 2 resume sections; no reset or row deletion was performed.
 - `git diff --check`: clean (Git reports only its standard LF-to-CRLF working-copy notice for `requirements-ml.txt`).
 
 ## Blockers and limitations
 
-- No pre-existing frontend, notebooks, evaluation set, or project documentation found.
+- No labeled evaluation set is present; frontend browser testing remains incomplete.
 - Existing `data/ats.db` is user data; any migration validation must use a temporary fixture and must not reset this database.
 - CPU-only model downloads may require network access and substantial storage; favor lazy optional model loading and deterministic fallbacks, and do not report unmeasured results.
 - `sentence-transformers` and pretrained MiniLM/cross-encoder weights are absent in `.venv`; default hybrid/reranking API mode returns HTTP 503 until explicitly installed/cached. Model-backed inference is therefore not yet verified on this machine.
@@ -49,6 +48,6 @@ Updated: 4 December 2026
 
 ## Next steps
 
-1. Run the complete suite and checks after final report/docs integration, then commit and push this milestone.
-2. Continue with stronger retention automation and any necessary dashboard changes.
+1. Documentation milestone committed and pushed as `7a03b61`; latest full suite: **32 passed**, one deprecation warning; `git diff --check` passed.
+2. Continue with browser-driven dashboard verification, remaining recruiter UI actions, and database migration/retention improvements as scope permits.
 3. Provision optional pretrained weights and an authorized evaluation set before reporting empirical results.
