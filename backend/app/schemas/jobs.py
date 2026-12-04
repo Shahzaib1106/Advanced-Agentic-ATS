@@ -30,6 +30,20 @@ class JobCreate(BaseModel):
         return self
 
 
+class JobRequirementsUpdate(BaseModel):
+    required_skills: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_skills(self):
+        cleaned = [skill.strip() for skill in self.required_skills]
+        if any(not skill for skill in cleaned):
+            raise ValueError("Required skills cannot contain blank values.")
+        if len({skill.casefold() for skill in cleaned}) != len(cleaned):
+            raise ValueError("Required skills must be unique.")
+        self.required_skills = cleaned
+        return self
+
+
 class JobResponse(BaseModel):
     id: int
     title: str

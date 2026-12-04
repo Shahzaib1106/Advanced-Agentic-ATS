@@ -4,6 +4,20 @@ The FastAPI interactive schema is available at `/docs` when the server is runnin
 
 Protected endpoints require `Authorization: Bearer <token>`. Obtain tokens via `POST /api/v1/auth/token` (OAuth form fields `username`=email and `password`). User accounts are provisioned interactively with `python -m backend.app.auth_cli`; there is no public registration route. Candidate deletion and audit/retention views require the `admin` role.
 
+## Update saved job requirements
+
+`PATCH /api/v1/jobs/{job_id}/requirements`
+
+Use this when the JD description is too short or generic for heuristic extraction. The recruiter-provided list replaces the saved required skills and is recorded in extraction metadata and the audit log.
+
+```json
+{
+  "required_skills": ["Python", "FastAPI", "SQL", "Git"]
+}
+```
+
+The list must contain at least one nonblank, unique skill. Job creation also accepts `required_skills` explicitly; otherwise the system only extracts skills literally present in the description. A job title or inferred context is not treated as a skill requirement. The dashboard shows the saved skill list before a ranking run.
+
 ## Start a ranking run
 
 `POST /api/v1/jobs/{job_id}/rankings`

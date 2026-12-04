@@ -277,6 +277,53 @@ def test_ranking_api_persists_run_results_and_human_review(ranking_client, ranki
     assert approval.decision == "needs_review"
 
 
+def test_ranking_api_scores_persisted_required_skills_from_page_sections(
+    ranking_client, ranking_db
+):
+    job = _job(
+        required_skills=json.dumps(["python", "fastapi", "sql", "git"]),
+        preferred_skills="[]",
+        min_experience_years=None,
+        education_requirements="[]",
+    )
+    resume = _resume(
+        "Test Candidate",
+        "Test Candidate\nPython, SQL, FastAPI, Machine Learning",
+    )
+    ranking_db.add_all([job, resume])
+    ranking_db.commit()
+    ranking_db.refresh(job)
+    ranking_db.refresh(resume)
+    ranking_db.add(ResumeSection(
+        resume_id=resume.id,
+        section_type="page",
+        content="Test Candidate\nPython, SQL, FastAPI, Machine Learning",
+        page_number=1,
+        source_method="tesseract_ocr",
+        confidence=0.91,
+    ))
+    ranking_db.commit()
+
+    response = ranking_client.post(
+        f"/api/v1/jobs/{job.id}/rankings",
+        json={"retrieval_mode": "bm25", "rerank": False},
+    )
+
+    assert response.status_code == 201, response.text
+    result = response.json()["results"][0]
+    assert result["breakdown"]["required_skills"] == 0.75
+    assert result["score"] > 0
+    skill_evidence = {
+        evidence["term"]: evidence
+        for evidence in result["evidence"]
+        if evidence.get("type") == "required_skill"
+    }
+    assert set(skill_evidence) == {"python", "fastapi", "sql"}
+    assert "git" not in skill_evidence
+    assert all(item["source"]["page_number"] == 1 for item in skill_evidence.values())
+    assert all(item["resume_id"] == resume.id for item in skill_evidence.values())
+
+
 def test_hybrid_api_reports_missing_local_model(ranking_client, ranking_db, monkeypatch):
     job = _job()
     resume = _resume("Morgan Candidate", "Python API development experience.")

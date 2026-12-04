@@ -1,12 +1,13 @@
 import json
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.database.database import get_db
-from backend.app.database.models import Job
-from backend.app.schemas.jobs import JobCreate, JobResponse
+from backend.app.database.models import AuditLog, Job
+from backend.app.schemas.jobs import JobCreate, JobRequirementsUpdate, JobResponse
 from backend.app.services.jd_extractor import extract_job_description
 from backend.app.security import get_current_user
 
@@ -148,4 +149,40 @@ def get_job(
             detail="Job not found.",
         )
 
+    return serialize_job(job)
+
+
+@router.patch("/{job_id}/requirements", response_model=JobResponse)
+def update_job_requirements(
+    job_id: int,
+    payload: JobRequirementsUpdate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Save recruiter-confirmed requirements for jobs created from short JDs."""
+    job = db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+
+    previous_skills = json.loads(job.required_skills or "[]")
+    job.required_skills = json.dumps(payload.required_skills)
+    metadata = json.loads(job.extraction_metadata or "{}")
+    overrides = set(metadata.get("manual_overrides", []))
+    overrides.add("required_skills")
+    metadata["manual_overrides"] = sorted(overrides)
+    metadata["requirements_updated_at"] = datetime.now(timezone.utc).isoformat()
+    metadata["requirements_updated_by"] = user.id
+    job.extraction_metadata = json.dumps(metadata)
+    db.add(AuditLog(
+        actor_id=user.id,
+        action="job_requirements_updated",
+        entity_type="job",
+        entity_id=str(job.id),
+        details=json.dumps({
+            "previous_required_skills": previous_skills,
+            "required_skills": payload.required_skills,
+        }),
+    ))
+    db.commit()
+    db.refresh(job)
     return serialize_job(job)

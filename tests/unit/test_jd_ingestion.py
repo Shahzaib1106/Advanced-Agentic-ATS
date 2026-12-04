@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.app.database.database import Base, get_db
-from backend.app.database.models import Job
+from backend.app.database.models import AuditLog, Job
 from backend.app.main import app
 from backend.app.security import get_current_user
 from backend.app.services.jd_extractor import extract_job_description
@@ -138,6 +138,47 @@ def test_jd_manual_fields_override_extraction(client):
     assert "title" in (
         data["extraction_metadata"]["manual_overrides"]
     )
+
+
+def test_job_requirements_can_be_explicitly_updated_and_audited(client, db_session):
+    created = client.post(
+        "/api/v1/jobs",
+        json={
+            "title": "Python Developer",
+            "description": "Backend API development and database management.",
+        },
+    )
+    assert created.status_code == 201
+    job_id = created.json()["id"]
+    assert created.json()["required_skills"] == ["api development"]
+
+    updated = client.patch(
+        f"/api/v1/jobs/{job_id}/requirements",
+        json={"required_skills": ["Python", "FastAPI", "SQL", "Git"]},
+    )
+
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["required_skills"] == ["Python", "FastAPI", "SQL", "Git"]
+    assert "required_skills" in updated.json()["extraction_metadata"]["manual_overrides"]
+    event = db_session.query(AuditLog).filter_by(action="job_requirements_updated").one()
+    assert event.entity_id == str(job_id)
+    assert json.loads(event.details)["required_skills"] == ["Python", "FastAPI", "SQL", "Git"]
+
+
+@pytest.mark.parametrize(
+    "skills",
+    [[], ["Python", " python "], ["Python", ""]],
+)
+def test_job_requirement_updates_reject_empty_or_duplicate_skills(client, skills):
+    created = client.post(
+        "/api/v1/jobs",
+        json={"description": "Backend API development and database management."},
+    )
+    response = client.patch(
+        f"/api/v1/jobs/{created.json()['id']}/requirements",
+        json={"required_skills": skills},
+    )
+    assert response.status_code == 422
 
 
 def test_jd_list_and_detail(client):

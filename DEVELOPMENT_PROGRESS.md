@@ -21,6 +21,7 @@ Updated: 4 December 2026
 - Current milestone: implemented Argon2 password hashing, signed short-lived JWT login, CLI-only account provisioning, API authentication/role checks, Approval persistence, admin-only candidate deletion with staged file cleanup and dependency deletion, audit event listing, and retention-expiry preview. Added setup/API security documentation and deletion/auth tests.
 - Current milestone: added a Streamlit recruiter dashboard integrated with authenticated job, resume, ranking, review, model registry, and audit endpoints. It makes model limitations visible and displays literal evidence and score components.
 - Current milestone: added five notebook templates and an evaluation harness for BM25/dense/hybrid/reranked ablations, Recall@50, nDCG@10, MRR, bootstrap intervals, paired significance, p95 latency, explicit cost estimates, fairness exposure, and injection sensitivity. `EVALUATION_REPORT.md` records unavailable empirical results honestly.
+- Ranking zero-score investigation: read-only inspection confirmed the parser stored the Test Candidate's Python/SQL/FastAPI text in both `Resume.extracted_text` and resume #2 page 1 (`tesseract_ocr`), and ranking Run #4 linked sections to all three candidates. Job #2 actually persisted only `required_skills=["api development"]`; its description is “Backend API development and database management.” The UI previously provided no way to enter/update explicit requirements, so the expected Python/FastAPI/SQL/Git list was never stored. The ranker correctly returned zero for the persisted list. Added explicit requirement entry/edit UI, an audited PATCH API, a saved-requirements preview before ranking, and regressions for 75% skill coverage/nonzero score with Git correctly unmatched.
 
 ## Verification
 
@@ -32,6 +33,7 @@ Updated: 4 December 2026
 - Authentication/privacy integration: full `.venv\Scripts\python.exe -m pytest -q` — **27 passed**, one Starlette/httpx deprecation warning. Includes login, protected routes, role restrictions, approvals, audited deletion, dependency cleanup, and path traversal refusal.
 - Frontend integration: dashboard source compiled successfully and installed Streamlit/requests imports were verified; full test suite remains **27 passed**. No browser-driven UI test has been run.
 - Evaluation milestone: all five `.ipynb` files parse as nbformat 4 JSON and every code cell compiles. Full `.venv\Scripts\python.exe -m pytest -q`: **32 passed**, one Starlette/httpx deprecation warning. Evaluation metric tests use small synthetic fixtures strictly for implementation validation; empirical model results remain unavailable.
+- Ranking issue fix: focused ranker/JD suite **21 passed**. Full `.venv\Scripts\python.exe -m pytest -q`: **37 passed**, one Starlette/httpx deprecation warning. Dashboard/API Python compilation passed; `git diff --check` passed.
 - Documentation milestone: added database/testing/limitations/demo/viva guides and generated `FINAL_PROJECT_REPORT.docx`. Verified A4 dimensions, 1-inch margins, Times New Roman runs, 1.5 spacing, and black text through python-docx inspection. Updated this audit to remove stale initial-state/future-work statements and linked the deliverables from README.
 - `git diff --check`: clean (Git prints only standard LF-to-CRLF notices for new text files).
 - Isolated migration test: passed on an in-memory SQLite fixture; verified the original job row and all five added columns.
@@ -48,6 +50,6 @@ Updated: 4 December 2026
 
 ## Next steps
 
-1. Documentation milestone committed and pushed as `7a03b61`; latest full suite: **32 passed**, one deprecation warning; `git diff --check` passed.
+1. Use the dashboard's “Edit a job's required skills” control to set Job #2 to Python, FastAPI, SQL, Git, then rerun BM25 and confirm required-skill coverage is 75% for Test Candidate (Git remains unmatched).
 2. Continue with browser-driven dashboard verification, remaining recruiter UI actions, and database migration/retention improvements as scope permits.
 3. Provision optional pretrained weights and an authorized evaluation set before reporting empirical results.

@@ -56,12 +56,22 @@ def job_dashboard(token):
         with st.form("create_job"):
             title = st.text_input("Title (optional; extracted from description if blank)")
             description = st.text_area("Job description", height=190)
+            required_skills = st.text_input(
+                "Required skills (comma-separated, optional)",
+                help="Enter the skills candidates must have. Leave blank to use heuristic extraction from the description.",
+            )
             create = st.form_submit_button("Save job", type="primary")
         if create:
             try:
                 payload = {"description": description}
                 if title.strip():
                     payload["title"] = title.strip()
+                if required_skills.strip():
+                    payload["required_skills"] = [
+                        skill.strip()
+                        for skill in required_skills.split(",")
+                        if skill.strip()
+                    ]
                 created = api_request("POST", "/api/v1/jobs", token=token, json=payload)
                 st.success(f"Created {created['title']} (job #{created['id']}).")
             except Exception as exc:
@@ -79,6 +89,36 @@ def job_dashboard(token):
             )
         else:
             st.info("No jobs yet. Create one above to begin.")
+
+        if jobs:
+            with st.expander("Edit a job's required skills"):
+                job_labels = {f"#{job['id']} · {job['title']}": job for job in jobs}
+                selected = st.selectbox(
+                    "Job to update",
+                    list(job_labels),
+                    key="requirements_job_selection",
+                )
+                selected_job = job_labels[selected]
+                skill_text = st.text_input(
+                    "Required skills (comma-separated)",
+                    value=", ".join(selected_job["required_skills"]),
+                    key=f"required_skills_{selected_job['id']}",
+                )
+                if st.button("Save required skills", key="save_job_requirements"):
+                    skills = [item.strip() for item in skill_text.split(",") if item.strip()]
+                    try:
+                        updated = api_request(
+                            "PATCH",
+                            f"/api/v1/jobs/{selected_job['id']}/requirements",
+                            token=token,
+                            json={"required_skills": skills},
+                        )
+                        st.success(
+                            f"Saved requirements for job #{updated['id']}: "
+                            f"{', '.join(updated['required_skills'])}"
+                        )
+                    except Exception as exc:
+                        st.error(str(exc))
     except Exception as exc:
         st.error(str(exc))
 
@@ -122,6 +162,12 @@ def candidate_review(token):
     job_by_label = {f"#{job['id']} · {job['title']}": job for job in jobs}
     with st.form("rank"):
         selected_label = st.selectbox("Job", list(job_by_label))
+        selected_job = job_by_label[selected_label]
+        required = selected_job["required_skills"]
+        st.caption(
+            "Saved required skills: "
+            + (", ".join(required) if required else "none; edit this job before ranking")
+        )
         retrieval = st.selectbox(
             "Retrieval mode",
             ["hybrid", "bm25"],
