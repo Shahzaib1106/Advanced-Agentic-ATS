@@ -19,6 +19,7 @@ Updated: 4 December 2026
 - Follow-up policy fix: ranking features now exclude candidate names, email/phone/contact lines, and lines explicitly identifying age, gender, race, ethnicity, religion, nationality, disability, marital status, pronouns, veteran status, pregnancy, and similar protected details. Evidence continues to reference the original resume text. Added a regression test proving such details do not change scores.
 - Next milestone: added six deterministic Planner/JD Extractor/Retriever/Ranking/Critic/Compliance agents, explicit fixed state order and iteration limits, per-stage persisted traces, failure traces, and run-detail trace visibility. These are transparent Python agents, not LLMs. Ranking API now executes through this orchestration.
 - Current milestone: implemented Argon2 password hashing, signed short-lived JWT login, CLI-only account provisioning, API authentication/role checks, Approval persistence, admin-only candidate deletion with staged file cleanup and dependency deletion, audit event listing, and retention-expiry preview. Added setup/API security documentation and deletion/auth tests.
+- Current milestone: added a Streamlit recruiter dashboard integrated with authenticated job, resume, ranking, review, model registry, and audit endpoints. It makes model limitations visible and displays literal evidence and score components.
 
 ## Verification
 
@@ -28,6 +29,7 @@ Updated: 4 December 2026
 - Protected-detail regression: `.venv\Scripts\python.exe -m pytest tests/unit/test_ranking.py -q` — **8 passed**, one Starlette/httpx deprecation warning.
 - Agent workflow integration: full `.venv\Scripts\python.exe -m pytest -q` — **22 passed**, one Starlette/httpx deprecation warning. Includes six-stage trace ordering and failed-stage persistence.
 - Authentication/privacy integration: full `.venv\Scripts\python.exe -m pytest -q` — **27 passed**, one Starlette/httpx deprecation warning. Includes login, protected routes, role restrictions, approvals, audited deletion, dependency cleanup, and path traversal refusal.
+- Frontend integration: dashboard source compiled successfully and installed Streamlit/requests imports were verified; full test suite remains **27 passed**. No browser-driven UI test has been run.
 - `git diff --check`: clean (Git prints only standard LF-to-CRLF notices for new text files).
 - Isolated migration test: passed on an in-memory SQLite fixture; verified the original job row and all five added columns.
 - Local `data/ats.db` schema/row inspection: pending.
@@ -44,6 +46,6 @@ Updated: 4 December 2026
 
 ## Next steps
 
-1. Commit and push the tested authentication/privacy milestone, excluding the pre-existing model backup artifact.
-2. Continue with recruiter UI, five notebooks, evaluation experiments, final report/demo/viva docs, and stronger retention automation.
+1. Commit and push the tested recruiter dashboard milestone, excluding the pre-existing model backup artifact.
+2. Continue with five notebooks, evaluation experiments, final report/demo/viva docs, and stronger retention automation.
 3. Provision optional pretrained weights only when storage/network conditions are suitable, then verify CPU inference and measure latency.

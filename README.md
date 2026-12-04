@@ -30,6 +30,16 @@ python -m uvicorn backend.app.main:app --reload
 
 Open `http://127.0.0.1:8000/docs`. Obtain a token at `POST /api/v1/auth/token` using OAuth form fields `username` (email) and `password`; click **Authorize** in Swagger and enter the bearer token. Candidate/job/model/ranking APIs require authentication. Candidate deletion and audit/retention inspection require an admin account.
 
+Start the recruiter dashboard in a second PowerShell window:
+
+```powershell
+.venv\Scripts\Activate.ps1
+$env:ATS_API_URL = "http://127.0.0.1:8000"
+streamlit run frontend/app.py
+```
+
+The dashboard signs in through the API and supports JD creation, PDF/DOCX resume upload, ranking, score/evidence review, human decision recording, model registry visibility, and admin audit viewing.
+
 ## Retrieval models
 
 BM25 mode is available without model downloads. Dense hybrid retrieval and cross-encoder reranking use CPU and load lazily, but the weights are optional and must be cached explicitly:

@@ -27,7 +27,7 @@ Audit date: 4 December 2026. Scope: tracked and untracked project files in the r
 
 ## Incomplete or missing
 
-- No working recruiter frontend or frontend/backend integration.
+- An authenticated Streamlit recruiter dashboard now integrates job creation/listing, resume upload, candidate ranking/evidence review, decision recording, model registry, and admin audit endpoints. Job editing/archiving and candidate deletion controls in the UI remain incomplete.
 - Persistent model registry list/register endpoints are implemented at `/api/v1/models`.
 - Candidate ranking endpoints and persistence now exist. BM25, optional local MiniLM dense retrieval, RRF, optional local cross-encoder reranking, configurable explainable scoring, and source-section evidence are implemented. BM25-only mode works without model files.
 - Explicit candidate names, emails, phone numbers, contact fields, and lines containing protected-attribute details are removed from ranking/retrieval feature text. Evidence quotes still come from the original parsed resume sections.
