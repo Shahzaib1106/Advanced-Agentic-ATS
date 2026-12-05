@@ -3,9 +3,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from backend.app.api.audit import router as audit_router
+from backend.app.api.auth import router as auth_router
+from backend.app.api.jobs import router as jobs_router
+from backend.app.api.models import router as models_router
+from backend.app.api.rankings import router as rankings_router
 from backend.app.api.resumes import router as resumes_router
 from backend.app.database.init_db import init_db
-from backend.app.api.jobs import router as jobs_router
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -22,6 +27,11 @@ app = FastAPI(
 
 app.include_router(resumes_router)
 app.include_router(jobs_router)
+app.include_router(models_router)
+app.include_router(auth_router)
+app.include_router(rankings_router)
+app.include_router(audit_router)
+
 
 @app.get("/")
 def root():
@@ -38,8 +48,3 @@ def health():
         "status": "healthy",
         "database": "initialized",
     }
-
-
-@app.get("/api/v1/models")
-def get_models():
-    return {"models": []}

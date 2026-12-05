@@ -14,6 +14,7 @@ from backend.app.services.evaluation import (
     validate_dataset,
 )
 from backend.app.services import ranking
+from backend.app.services import evaluation
 
 
 def test_retrieval_metrics_use_labeled_relevance():
@@ -47,6 +48,29 @@ def test_bm25_ablation_runs_without_model_weights_and_marks_cost_unavailable():
     assert result["results"]["bm25"]["latency_ms"]["p95"] is not None
     assert result["results"]["bm25"]["metrics"]["mrr"]["mean"] == 1.0
     assert result["cost_per_1000_rankings"]["bm25"]["value"] is None
+
+
+@pytest.mark.parametrize("method", ["dense", "hybrid"])
+def test_injection_retrieval_loads_encoder_when_not_passed(monkeypatch, method):
+    import numpy as np
+
+    class TinyEncoder:
+        def encode(self, texts, **_kwargs):
+            return np.asarray([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]])
+
+    encoder = TinyEncoder()
+    monkeypatch.setattr(evaluation, "_load_dense_model", lambda: encoder)
+    candidates = [
+        {"id": "candidate-a", "text": "python developer"},
+        {"id": "candidate-b", "text": "backend engineer"},
+    ]
+
+    ranked = evaluation._retrieval_order(
+        "python engineer", candidates, method, None, None, 2
+    )
+    assert set(ranked) == {"candidate-a", "candidate-b"}
+    if method == "dense":
+        assert ranked == ["candidate-b", "candidate-a"]
 
 
 def test_fairness_and_injection_tools_are_explicitly_descriptive():

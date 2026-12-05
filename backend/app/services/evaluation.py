@@ -141,6 +141,8 @@ def _retrieval_order(
         scores = bm25.get_scores(_tokens(query))
         orders["bm25"] = sorted(range(len(texts)), key=lambda i: (-scores[i], i))
     if method in {"dense", "hybrid", "hybrid_rerank"}:
+        if dense_model is None:
+            dense_model = _load_dense_model()
         vectors = dense_model.encode(
             [query, *texts], convert_to_numpy=True,
             normalize_embeddings=True, batch_size=batch_size, show_progress_bar=False,
@@ -157,6 +159,8 @@ def _retrieval_order(
         fused = reciprocal_rank_fusion([orders["bm25"], orders["dense"]])
         order = [index for index, _score in fused]
     if method == "hybrid_rerank":
+        if cross_encoder is None:
+            cross_encoder = _load_cross_encoder()
         top = order[:max(1, rerank_top_k)]
         scores = cross_encoder.predict(
             [[query, texts[index]] for index in top],

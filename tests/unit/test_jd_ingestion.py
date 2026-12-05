@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.app.database.database import Base, get_db
-from backend.app.database.models import AuditLog, Job
+from backend.app.database.models import AuditLog, Job, ModelRegistry
 from backend.app.main import app
 from backend.app.security import get_current_user
 from backend.app.services.jd_extractor import extract_job_description
@@ -217,7 +217,7 @@ def test_invalid_experience_range(client):
     assert response.status_code == 422
 
 
-def test_model_registry_persists_version_task_cost_and_latency(client):
+def test_model_registry_persists_version_task_cost_and_latency(client, db_session):
     payload = {
         "name": "all-MiniLM-L6-v2",
         "version": "1.0",
@@ -229,7 +229,23 @@ def test_model_registry_persists_version_task_cost_and_latency(client):
 
     assert created.status_code == 201
     assert created.json()["metadata"] == payload["metadata"]
+    saved_model = db_session.get(ModelRegistry, created.json()["id"])
+    assert saved_model is not None
+    assert saved_model.metadata_json == json.dumps(payload["metadata"])
     assert client.get("/api/v1/models").json() == [created.json()]
 
     duplicate = client.post("/api/v1/models", json=payload)
     assert duplicate.status_code == 409
+
+
+def test_model_registry_requires_authentication(client):
+    app.dependency_overrides.pop(get_current_user)
+    assert client.get("/api/v1/models").status_code == 401
+
+
+def test_model_registry_validates_registration_payload(client):
+    response = client.post(
+        "/api/v1/models",
+        json={"name": "", "version": "1", "task": "embedding", "provider": "local"},
+    )
+    assert response.status_code == 422
