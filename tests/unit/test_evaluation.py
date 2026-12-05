@@ -1,4 +1,6 @@
 import pytest
+import sys
+from types import SimpleNamespace
 
 from backend.app.services.evaluation import (
     bootstrap_mean_ci,
@@ -9,7 +11,9 @@ from backend.app.services.evaluation import (
     paired_significance,
     recall_at_k,
     reciprocal_rank,
+    validate_dataset,
 )
+from backend.app.services import ranking
 
 
 def test_retrieval_metrics_use_labeled_relevance():
@@ -65,3 +69,64 @@ def test_evaluation_rejects_empty_or_invalid_method_sets():
         evaluate_dataset([], methods=("bm25",))
     with pytest.raises(ValueError, match="Unknown evaluation"):
         evaluate_dataset([{}], methods=("fake",))
+
+
+def test_evaluation_dataset_validation_rejects_invalid_candidate_and_relevance_data():
+    valid = [{
+        "id": "job-1",
+        "text": "python engineer",
+        "candidates": [{"id": "candidate-1", "text": "Python developer"}],
+        "relevant": {"candidate-1": 2},
+    }]
+    assert validate_dataset(valid) is valid
+
+    invalid = [
+        {**valid[0], "candidates": [valid[0]["candidates"][0]] * 2},
+        {**valid[0], "relevant": {"missing": 1}},
+        {**valid[0], "relevant": {"candidate-1": -1}},
+        {**valid[0], "relevant": {"candidate-1": float("nan")}},
+    ]
+    for dataset in invalid:
+        with pytest.raises(ValueError):
+            validate_dataset(dataset)
+
+
+def test_model_loaders_default_to_local_cpu_and_allow_explicit_colab_cuda(monkeypatch):
+    calls = []
+
+    def dense_constructor(model_name, **kwargs):
+        calls.append(("dense", model_name, kwargs))
+        return object()
+
+    def cross_constructor(model_name, **kwargs):
+        calls.append(("cross", model_name, kwargs))
+        return object()
+
+    fake_module = SimpleNamespace(
+        SentenceTransformer=dense_constructor,
+        CrossEncoder=cross_constructor,
+    )
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+    monkeypatch.delenv("ATS_MODEL_DEVICE", raising=False)
+    monkeypatch.delenv("ATS_LOCAL_MODEL_ONLY", raising=False)
+    monkeypatch.setattr(ranking, "_dense_model", None)
+    monkeypatch.setattr(ranking, "_cross_encoder", None)
+
+    ranking._load_dense_model()
+    ranking._load_cross_encoder()
+    assert calls[0][2]["device"] == "cpu"
+    assert calls[0][2]["local_files_only"] is True
+    assert calls[1][2]["device"] == "cpu"
+    assert calls[1][2]["automodel_args"]["local_files_only"] is True
+
+    calls.clear()
+    monkeypatch.setenv("ATS_MODEL_DEVICE", "cuda")
+    monkeypatch.setenv("ATS_LOCAL_MODEL_ONLY", "false")
+    monkeypatch.setattr(ranking, "_dense_model", None)
+    monkeypatch.setattr(ranking, "_cross_encoder", None)
+    ranking._load_dense_model()
+    ranking._load_cross_encoder()
+    assert calls[0][2]["device"] == "cuda"
+    assert calls[0][2]["local_files_only"] is False
+    assert calls[1][2]["device"] == "cuda"
+    assert calls[1][2]["automodel_args"]["local_files_only"] is False

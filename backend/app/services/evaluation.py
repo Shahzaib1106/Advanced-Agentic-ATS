@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import time
 from collections import defaultdict
 
@@ -21,6 +22,50 @@ from rank_bm25 import BM25Okapi
 
 
 METHODS = ("bm25", "dense", "hybrid", "hybrid_rerank")
+
+
+def validate_dataset(dataset):
+    """Validate synthetic or external query pools before expensive model work."""
+    if not isinstance(dataset, list) or not dataset:
+        raise ValueError("Evaluation dataset must contain at least one query.")
+    for query_index, query in enumerate(dataset):
+        location = f"query at index {query_index}"
+        if not isinstance(query, dict):
+            raise ValueError(f"Each {location} must be an object.")
+        if not isinstance(query.get("id"), str) or not query["id"].strip():
+            raise ValueError(f"Each {location} needs a nonempty string id.")
+        if not isinstance(query.get("text"), str) or not query["text"].strip():
+            raise ValueError(f"Each {location} needs nonempty query text.")
+        candidates = query.get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            raise ValueError(f"Each {location} needs a nonempty candidate list.")
+        candidate_ids = []
+        for candidate_index, candidate in enumerate(candidates):
+            if not isinstance(candidate, dict):
+                raise ValueError(f"Candidate {candidate_index} in {location} must be an object.")
+            candidate_id = candidate.get("id")
+            if not isinstance(candidate_id, str) or not candidate_id.strip():
+                raise ValueError(f"Candidates in {location} need nonempty string IDs.")
+            if not isinstance(candidate.get("text"), str) or not candidate["text"].strip():
+                raise ValueError(f"Candidate {candidate_id} in {location} needs nonempty text.")
+            candidate_ids.append(candidate_id)
+        if len(set(candidate_ids)) != len(candidate_ids):
+            raise ValueError(f"Candidate IDs must be unique within each {location}.")
+        relevant = query.get("relevant")
+        if not isinstance(relevant, dict):
+            raise ValueError(f"Each {location} needs a relevance-label object.")
+        unknown_ids = set(relevant) - set(candidate_ids)
+        if unknown_ids:
+            raise ValueError(f"Relevance labels reference unknown candidate IDs: {sorted(unknown_ids)}")
+        for candidate_id, grade in relevant.items():
+            if (
+                isinstance(grade, bool)
+                or not isinstance(grade, (int, float))
+                or not math.isfinite(grade)
+                or grade < 0
+            ):
+                raise ValueError(f"Relevance grade for {candidate_id} must be finite and nonnegative.")
+    return dataset
 
 
 def recall_at_k(ranked_ids, relevant, k=50):
@@ -80,7 +125,10 @@ def paired_significance(baseline, treatment):
     return {"p_value": float(result.pvalue), "n": len(pairs), "status": "measured"}
 
 
-def _retrieval_order(query, candidates, method, dense_model, cross_encoder, rerank_top_k):
+def _retrieval_order(
+    query, candidates, method, dense_model, cross_encoder, rerank_top_k,
+    batch_size=32,
+):
     candidate_ids = [item["id"] for item in candidates]
     query = _feature_text(query)
     texts = [
@@ -95,7 +143,7 @@ def _retrieval_order(query, candidates, method, dense_model, cross_encoder, rera
     if method in {"dense", "hybrid", "hybrid_rerank"}:
         vectors = dense_model.encode(
             [query, *texts], convert_to_numpy=True,
-            normalize_embeddings=True, show_progress_bar=False,
+            normalize_embeddings=True, batch_size=batch_size, show_progress_bar=False,
         )
         similarities = vectors[1:] @ vectors[0]
         orders["dense"] = sorted(
@@ -111,7 +159,9 @@ def _retrieval_order(query, candidates, method, dense_model, cross_encoder, rera
     if method == "hybrid_rerank":
         top = order[:max(1, rerank_top_k)]
         scores = cross_encoder.predict(
-            [[query, texts[index]] for index in top], show_progress_bar=False
+            [[query, texts[index]] for index in top],
+            batch_size=batch_size,
+            show_progress_bar=False,
         )
         top = [index for _score, index in sorted(zip(scores, top), reverse=True)]
         order = top + [index for index in order if index not in set(top)]
@@ -119,7 +169,8 @@ def _retrieval_order(query, candidates, method, dense_model, cross_encoder, rera
 
 
 def evaluate_dataset(
-    dataset, *, methods=METHODS, rerank_top_k=50, cpu_cost_per_hour=None
+    dataset, *, methods=METHODS, rerank_top_k=50, cpu_cost_per_hour=None,
+    batch_size=32,
 ):
     """Run requested experiments against queries/candidates/relevance labels.
 
@@ -130,10 +181,11 @@ def evaluate_dataset(
     unknown = set(methods) - set(METHODS)
     if unknown:
         raise ValueError(f"Unknown evaluation method(s): {sorted(unknown)}")
-    if not dataset:
-        raise ValueError("Evaluation dataset must contain at least one query.")
-    if any(not query.get("candidates") for query in dataset):
-        raise ValueError("Every evaluation query must contain candidates.")
+    validate_dataset(dataset)
+    if not isinstance(batch_size, int) or isinstance(batch_size, bool) or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer.")
+    if not isinstance(rerank_top_k, int) or rerank_top_k < 1:
+        raise ValueError("rerank_top_k must be a positive integer.")
     if cpu_cost_per_hour is not None and (
         not math.isfinite(cpu_cost_per_hour) or cpu_cost_per_hour < 0
     ):
@@ -157,7 +209,7 @@ def evaluate_dataset(
             started = time.perf_counter()
             ranked = _retrieval_order(
                 query["text"], query["candidates"], method,
-                dense_model, cross_encoder, rerank_top_k,
+                dense_model, cross_encoder, rerank_top_k, batch_size,
             )
             elapsed_ms = (time.perf_counter() - started) * 1000
             relevant = query["relevant"]
@@ -213,6 +265,11 @@ def evaluate_dataset(
         "paired_significance_vs_bm25": significance,
         "model_load_seconds": model_load_seconds,
         "cost_per_1000_rankings": costs,
+        "model_config": {
+            "device": os.environ.get("ATS_MODEL_DEVICE", "cpu"),
+            "local_files_only": os.environ.get("ATS_LOCAL_MODEL_ONLY", "true"),
+            "batch_size": batch_size,
+        },
     }
 
 

@@ -50,7 +50,7 @@ An admin-only endpoint stages the source file, deletes the resume, parsed sectio
 
 ### 13. What evaluation results did you obtain?
 
-No model-quality result is claimed. There is no labeled evaluation corpus or cached pretrained model in the current environment. The harness computes Recall@50, nDCG@10, MRR, bootstrap intervals, paired significance, p95, optional cost estimates, fairness exposure, and injection rank movement when valid data/models are provided.
+One local BM25 smoke run measured Recall@50 0.8599 (bootstrap 95% interval 0.7307–0.9635), nDCG@10 0.9980 (0.9940–1.0000), MRR 1.0000 (1.0000–1.0000), and p95 query latency 66.82 ms over 12 synthetic queries with 96 synthetic candidates each. The relevance labels use generated skill overlap, so this is a pipeline demonstration and not evidence of real-world ATS quality. Dense/hybrid/cross-encoder Colab experiments and human-labeled evaluation remain unexecuted.
 
 ### 14. How do you test fairness?
 
@@ -58,4 +58,4 @@ The evaluation helper reports descriptive top-k exposure using separately suppli
 
 ### 15. What are the next engineering priorities?
 
-Provision and measure the CPU models; complete scheduled retention and admin UI actions; browser-test the dashboard; add database backup/versioned migrations; run labeled quality/fairness experiments; finish the formal report and demo materials.
+Run the model-backed Colab ablations and evaluate on an authorized labeled corpus; complete manual dashboard acceptance after implementation; add versioned migrations, backup/recovery, scheduled retention, and auth hardening.

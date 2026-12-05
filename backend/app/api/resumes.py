@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,34 @@ router = APIRouter(
 )
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
+
+
+@router.get("")
+def list_resumes(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+):
+    """List candidate intake metadata without returning contact details or resume text."""
+    resumes = db.scalars(
+        select(Resume)
+        .order_by(Resume.created_at.desc(), Resume.id.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    return [
+        {
+            "id": resume.id,
+            "candidate_name": resume.candidate_name,
+            "file_name": resume.file_name,
+            "file_type": resume.file_type,
+            "parsing_status": resume.parsing_status,
+            "confidence": resume.confidence,
+            "created_at": resume.created_at,
+        }
+        for resume in resumes
+    ]
 
 
 @router.post("/upload")

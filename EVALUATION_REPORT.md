@@ -1,15 +1,19 @@
 # Evaluation Report
 
-Status: evaluation harness implemented; **no ranking-quality results are available yet**.
+Status: evaluation harness and a deterministic synthetic benchmark are implemented. **No real-world ranking-quality results are available.** A BM25-only local smoke evaluation has been measured on the synthetic benchmark; no Colab or model-backed experiment has been executed.
 
 ## Why results are unavailable
 
-- No labeled resume/job query set is present in this repository.
+- No human-labeled resume/job query set is present in this repository. The bundled labels are generated from a disclosed skill-overlap rule and are not pooled human judgments.
 - The optional MiniLM and cross-encoder packages/weights are not installed/cached in the current environment.
 - The CPU hardware's measured ranking latency and any agreed electricity/compute charge have not been supplied.
 - No protected-group dataset exists, so fairness metrics must not be inferred from the two stored sample resumes.
 
-No recall, nDCG, MRR, p95, cost, fairness, confidence interval, or significance result is claimed here. Small synthetic data in unit tests checks metric implementations only and is not an ATS evaluation.
+## Measured synthetic BM25 smoke run
+
+Reproduced with `.venv\\Scripts\\python.exe scripts\\run_synthetic_bm25.py`. The latest saved run is `notebooks/fixtures/outputs/bm25_local_measured.json` and used 12 queries with 96 synthetic candidates per query. It measured Recall@50 **0.8599** (bootstrap 95% interval **0.7307–0.9635**), nDCG@10 **0.9980** (95% interval **0.9940–1.0000**), MRR **1.0000** (95% interval **1.0000–1.0000**), and p95 query latency **66.82 ms** on the recorded local runtime. The cost estimate is unavailable because no compute-hour price was supplied. These unusually favorable synthetic metrics reflect the constructed skill-overlap task and must not be represented as candidate-ranking quality.
+
+No dense, hybrid, reranking, fairness, prompt-injection, or model-backed result is claimed. The confidence intervals summarize only the 12 generated synthetic queries; they do not fix dataset validity or establish statistical generalization.
 
 ## Implemented measurements
 

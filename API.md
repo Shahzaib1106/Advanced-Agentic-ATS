@@ -35,6 +35,10 @@ For the full local-model path, use `"retrieval_mode": "hybrid"` and optionally `
 
 Response includes run ID, rank, normalized score, component breakdown, configured weights, retrieval/reranker names, actual resume evidence with source section/page IDs, and a `pending` human decision.
 
+Each result also includes `matched_required_skills`, `missing_required_skills`, `pipeline_version`, and `model_versions` (BM25 implementation label, configured dense/cross-encoder model IDs when used, and the RRF constant). These fields are persisted and returned by `GET /api/v1/rankings/{run_id}`. A missing skill is never included in matched-skill evidence.
+
+The result also includes its `retrieval_rank` and `rrf_score`. The explainable weighted score determines the primary order; the fused BM25/dense retrieval score breaks equal-score ties, with resume ID as the final stable tie-breaker.
+
 ## Read a run
 
 `GET /api/v1/rankings/{run_id}` returns persisted results, evidence, and the six workflow stage traces. Failed runs retain a failed-stage trace and a `failed` status.
@@ -53,6 +57,8 @@ Response includes run ID, rank, normalized score, component breakdown, configure
 Allowed decisions: `approved`, `rejected`, `needs_review`. This endpoint records a review event and audit log entry; it does not trigger an automated hiring action.
 
 ## Candidate deletion and retention
+
+`GET /api/v1/resumes?limit=100&offset=0` lists authenticated recruiter-visible intake metadata. Contact details and extracted resume text are not returned by this list route; use `GET /api/v1/resumes/{resume_id}` for authorized detail review.
 
 `DELETE /api/v1/resumes/{resume_id}` requires an admin bearer token. It removes the source file, parsed sections, cached embedding, associated ranking results/approvals, and resume row; the audit event remains without candidate text. Ranking runs and their aggregate agent traces remain.
 

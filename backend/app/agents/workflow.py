@@ -177,7 +177,14 @@ AGENTS = (
 
 def _trace_summary(value):
     if isinstance(value, list):
-        return {"count": len(value)}
+        summary = {"count": len(value)}
+        if value and isinstance(value[0], dict):
+            for key in ("retrieval_method", "reranker", "model_versions", "pipeline_version"):
+                if key in value[0]:
+                    summary[key] = value[0][key]
+            if "breakdown" in value[0] and value[0]["breakdown"]:
+                summary["score_dimensions"] = sorted(value[0]["breakdown"])
+        return summary
     if isinstance(value, dict):
         return {
             key: ({"count": len(item)} if isinstance(item, list) else item)

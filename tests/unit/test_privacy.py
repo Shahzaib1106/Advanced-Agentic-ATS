@@ -168,6 +168,38 @@ def test_candidate_deletion_removes_file_and_dependent_records(
     assert event.entity_id == str(resume_id)
 
 
+def test_resume_list_is_authenticated_and_excludes_contact_and_resume_text(
+    authenticated_client, db_session
+):
+    resume = Resume(
+        candidate_name="Candidate Person",
+        candidate_email="private@example.test",
+        file_name="candidate.pdf",
+        file_path="data/resumes/candidate.pdf",
+        file_hash="l" * 64,
+        file_type="pdf",
+        extracted_text="Private resume body",
+        parsing_status="completed",
+    )
+    db_session.add(resume)
+    db_session.commit()
+
+    response = authenticated_client.get("/api/v1/resumes")
+
+    assert response.status_code == 200
+    assert response.json() == [{
+        "id": resume.id,
+        "candidate_name": "Candidate Person",
+        "file_name": "candidate.pdf",
+        "file_type": "pdf",
+        "parsing_status": "completed",
+        "confidence": None,
+        "created_at": response.json()[0]["created_at"],
+    }]
+    assert "private@example.test" not in response.text
+    assert "Private resume body" not in response.text
+
+
 def test_delete_refuses_path_outside_managed_resume_directory(
     authenticated_client, db_session, tmp_path, monkeypatch
 ):

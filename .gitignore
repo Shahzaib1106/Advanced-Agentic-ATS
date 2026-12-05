@@ -21,6 +21,7 @@ data/evaluation/*
 artifacts/embeddings/*
 artifacts/reranker/*
 artifacts/experiments/*
+artifacts/colab/
 
 .ipynb_checkpoints/
 .DS_Store

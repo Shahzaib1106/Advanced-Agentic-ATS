@@ -10,13 +10,13 @@ Ranking runs pass through six deterministic agents: Planner, JD Extractor, Retri
 
 1. Job fields are extracted heuristically or supplied/overridden by the recruiter.
 2. BM25 retrieves candidates from parsed resume text (`rank-bm25`).
-3. Hybrid mode encodes job/resume text with locally cached `sentence-transformers/all-MiniLM-L6-v2` on CPU. Resume vectors are cached in `resume_embeddings`, keyed by resume ID and model name, and refreshed when SHA-256 of the extracted text changes.
+3. Hybrid mode encodes job/resume text with locally cached `sentence-transformers/all-MiniLM-L6-v2` on CPU. Resume vectors are cached in `resume_embeddings`, keyed by resume ID and model name, and refreshed when SHA-256 of the exact filtered text sent to the embedding model changes.
 4. BM25 and dense rankings are fused with reciprocal rank fusion (RRF, `k=60`).
 5. The optional cross-encoder scores the top candidates with locally cached `cross-encoder/ms-marco-MiniLM-L-6-v2` on CPU.
 6. Candidate scores combine required skills (35%), semantic relevance (25%), experience (20%), education (10%), and preferred skills (10%). If a job has no education or experience criterion, the remaining active weights are renormalized. Callers may override weights.
 7. Literal evidence quotes are returned and persisted with their parsed section ID/page/source method when available. Candidate decisions remain `pending` until a human records a decision.
 
-The embedding and cross-encoder packages and weights are optional and are never downloaded by application startup. Hybrid mode returns HTTP 503 with installation/cache guidance if its model is unavailable. BM25-only mode can be requested explicitly; it is labeled as lexical retrieval and does not claim dense semantic scoring. No protected attributes are features. Candidate names and email addresses are not used by scoring.
+The embedding and cross-encoder packages and weights are optional and are never downloaded by application startup. Model device and offline behavior default to CPU and local-only; Colab may opt into CUDA and model downloads explicitly with `ATS_MODEL_DEVICE` and `ATS_LOCAL_MODEL_ONLY`. Hybrid mode returns HTTP 503 with installation/cache guidance if its model is unavailable. BM25-only mode can be requested explicitly; it is labeled as lexical retrieval and does not claim dense semantic scoring. Result provenance includes the pipeline version, retrieval method, RRF constant, and configured model IDs. Matched and missing required skills are returned and persisted. No protected attributes are features. Candidate names and email addresses are not used by scoring.
 
 ## Persistence and migration
 
@@ -28,4 +28,4 @@ Recruiter/admin accounts are created with the interactive `backend.app.auth_cli`
 
 ## Limits
 
-There is no authentication/authorization layer yet, so this API is a local demonstrator and must not be exposed to untrusted networks. Ranking outputs are decision support and need recruiter review. No ranking quality, fairness, latency, or cost evaluation has been measured; use a labeled dataset before making such claims.
+Agent orchestration is deterministic software, not autonomous LLM agents. Prompt text is not sent to a generative model; resume and JD text are treated as data by heuristic parsing and ranking. Ranking outputs are decision support and need recruiter review. The included synthetic data is only for pipeline demonstrations. No real-world ranking quality, fairness, dense-model, cross-encoder, or Colab performance conclusion is available.

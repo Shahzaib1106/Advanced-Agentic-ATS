@@ -44,7 +44,9 @@ def login_panel():
                 "/api/v1/auth/token",
                 data={"username": email, "password": password},
             )
+            identity = api_request("GET", "/api/v1/auth/me", token=payload["access_token"])
             st.session_state.token = payload["access_token"]
+            st.session_state.user = identity
             st.rerun()
         except Exception as exc:
             st.error(str(exc))
@@ -84,8 +86,8 @@ def job_dashboard(token):
                 [{"ID": job["id"], "Title": job["title"], "Status": job["status"],
                   "Required skills": ", ".join(job["required_skills"]),
                   "Created": job["created_at"]} for job in jobs],
-                use_container_width=True,
                 hide_index=True,
+                alt="Saved jobs with status and required skills",
             )
         else:
             st.info("No jobs yet. Create one above to begin.")
@@ -131,21 +133,68 @@ def upload_panel(token):
         accept_multiple_files=True,
     )
     if st.button("Upload selected resumes", disabled=not files):
-        for uploaded in files or []:
-            try:
-                result = api_request(
-                    "POST",
-                    "/api/v1/resumes/upload",
-                    token=token,
-                    files={"file": (uploaded.name, uploaded.getvalue(), uploaded.type)},
+        with st.spinner("Uploading and parsing resumes…"):
+            for uploaded in files or []:
+                try:
+                    result = api_request(
+                        "POST",
+                        "/api/v1/resumes/upload",
+                        token=token,
+                        files={"file": (uploaded.name, uploaded.getvalue(), uploaded.type)},
+                    )
+                    resume = result["resume"]
+                    st.success(
+                        f"Parsed {resume['file_name']} (resume #{resume['id']}, "
+                        f"confidence {resume['confidence']})."
+                    )
+                except Exception as exc:
+                    st.error(f"{uploaded.name}: {exc}")
+
+
+def candidate_management(token, role):
+    st.subheader("Candidate records")
+    try:
+        resumes = api_request("GET", "/api/v1/resumes?limit=200", token=token)
+    except Exception as exc:
+        st.error(str(exc))
+        return
+    if not resumes:
+        st.info("No resumes have been uploaded.")
+        return
+    st.dataframe(
+        [{"ID": item["id"], "Candidate": item["candidate_name"] or "Unidentified",
+          "File": item["file_name"], "Type": item["file_type"],
+          "Parse status": item["parsing_status"], "Confidence": item["confidence"],
+          "Received": item["created_at"]} for item in resumes],
+        hide_index=True,
+        alt="Candidate resume intake records without contact details or resume text",
+    )
+    if role != "admin":
+        st.caption("Candidate data deletion is restricted to administrators.")
+        return
+    candidate_map = {
+        f"#{item['id']} · {item['candidate_name'] or item['file_name']}": item
+        for item in resumes
+    }
+    selected = st.selectbox("Candidate record", list(candidate_map), key="delete_candidate_id")
+    target = candidate_map[selected]
+    confirm = st.checkbox(
+        f"Permanently delete candidate #{target['id']} and associated resume data",
+        key=f"confirm_candidate_delete_{target['id']}",
+    )
+    if st.button("Delete candidate data", disabled=not confirm, type="secondary"):
+        try:
+            with st.spinner("Deleting candidate data and linked ranking records…"):
+                deleted = api_request(
+                    "DELETE", f"/api/v1/resumes/{target['id']}", token=token
                 )
-                resume = result["resume"]
-                st.success(
-                    f"Parsed {resume['file_name']} (resume #{resume['id']}, "
-                    f"confidence {resume['confidence']})."
-                )
-            except Exception as exc:
-                st.error(f"{uploaded.name}: {exc}")
+            st.success(
+                f"Candidate #{deleted['resume_id']} deleted. Source file: "
+                f"{deleted['source_file_status']}. Audit event #{deleted['audit_log_id']}."
+            )
+            st.rerun()
+        except Exception as exc:
+            st.error(str(exc))
 
 
 def candidate_review(token):
@@ -182,12 +231,13 @@ def candidate_review(token):
     if run:
         try:
             job = job_by_label[selected_label]
-            payload = api_request(
-                "POST",
-                f"/api/v1/jobs/{job['id']}/rankings",
-                token=token,
-                json={"retrieval_mode": retrieval, "rerank": rerank},
-            )
+            with st.spinner("Retrieving and scoring candidates…"):
+                payload = api_request(
+                    "POST",
+                    f"/api/v1/jobs/{job['id']}/rankings",
+                    token=token,
+                    json={"retrieval_mode": retrieval, "rerank": rerank},
+                )
             st.session_state.last_run = payload["run_id"]
             st.session_state.last_results = payload["results"]
         except Exception as exc:
@@ -201,6 +251,10 @@ def candidate_review(token):
                 name = candidate["candidate_name"] or f"Resume #{candidate['resume_id']}"
                 st.markdown(f"### {candidate['rank']}. {name}")
                 st.metric("Baseline score", f"{candidate['score'] * 100:.1f}%")
+                missing = candidate.get("missing_required_skills", [])
+                st.caption(
+                    "Missing required skills: " + (", ".join(missing) if missing else "none detected")
+                )
                 st.caption(
                     f"Retrieval: {candidate['retrieval_method']} · "
                     f"Reranker: {candidate['reranker'] or 'not used'} · "
@@ -259,8 +313,8 @@ def registry_and_audit(token):
                   "Task": item["task"], "Provider": item["provider"],
                   "Status": item["status"], "Metadata": item["metadata"]}
                  for item in models],
-                use_container_width=True,
                 hide_index=True,
+                alt="Registered model versions and their tasks and status",
             )
         else:
             st.info("No model versions have been registered yet.")
@@ -275,8 +329,8 @@ def registry_and_audit(token):
               "Action": item["action"], "Entity": item["entity_type"],
               "Entity ID": item["entity_id"], "Details": item["details"]}
              for item in events],
-            use_container_width=True,
             hide_index=True,
+            alt="Recent recruiter and candidate privacy audit events",
         )
     except Exception as exc:
         st.info(f"Audit view requires administrator role. {exc}")
@@ -289,6 +343,9 @@ def main():
 
     st.title("Advanced Agentic ATS")
     st.caption("Recruiter workspace · evidence-first decision support")
+    identity = st.session_state.get("user", {})
+    role = identity.get("role", "recruiter")
+    st.sidebar.caption(f"Signed in as {identity.get('email', 'recruiter')} ({role})")
     if st.sidebar.button("Sign out"):
         st.session_state.clear()
         st.rerun()
@@ -302,6 +359,7 @@ def main():
     with intake_tab:
         upload_panel(st.session_state.token)
     with ranking_tab:
+        candidate_management(st.session_state.token, role)
         candidate_review(st.session_state.token)
     with admin_tab:
         registry_and_audit(st.session_state.token)

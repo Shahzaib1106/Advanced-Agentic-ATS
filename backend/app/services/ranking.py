@@ -8,6 +8,7 @@ lexical-only mode when model dependencies or files are unavailable.
 import hashlib
 import json
 import math
+import os
 import re
 from collections import defaultdict
 
@@ -17,8 +18,14 @@ from rank_bm25 import BM25Okapi
 from backend.app.database.models import ResumeEmbedding
 
 
-EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-CROSS_ENCODER_MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+EMBEDDING_MODEL_NAME = os.environ.get(
+    "ATS_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
+)
+CROSS_ENCODER_MODEL_NAME = os.environ.get(
+    "ATS_CROSS_ENCODER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"
+)
+RANKING_PIPELINE_VERSION = "1.1.0"
+RRF_K = 60
 DEFAULT_WEIGHTS = {
     "required_skills": 0.35,
     "semantic_relevance": 0.25,
@@ -46,6 +53,17 @@ _cross_encoder = None
 
 class ModelUnavailable(RuntimeError):
     """An optional local model or its Python dependency is unavailable."""
+
+
+def _model_device() -> str:
+    """Default to CPU; Colab may opt into CUDA explicitly via environment."""
+    return os.environ.get("ATS_MODEL_DEVICE", "cpu").strip() or "cpu"
+
+
+def _models_local_only() -> bool:
+    """Prevent implicit model downloads unless an operator opts in explicitly."""
+    value = os.environ.get("ATS_LOCAL_MODEL_ONLY", "true").strip().casefold()
+    return value not in {"0", "false", "no"}
 
 
 def _tokens(text: str) -> list[str]:
@@ -87,8 +105,8 @@ def _load_dense_model():
     try:
         _dense_model = SentenceTransformer(
             EMBEDDING_MODEL_NAME,
-            device="cpu",
-            local_files_only=True,
+            device=_model_device(),
+            local_files_only=_models_local_only(),
         )
     except Exception as exc:
         raise ModelUnavailable(
@@ -112,8 +130,8 @@ def _load_cross_encoder():
     try:
         _cross_encoder = CrossEncoder(
             CROSS_ENCODER_MODEL_NAME,
-            device="cpu",
-            automodel_args={"local_files_only": True},
+            device=_model_device(),
+            automodel_args={"local_files_only": _models_local_only()},
         )
     except Exception as exc:
         raise ModelUnavailable(
@@ -146,7 +164,9 @@ def _dense_retrieve(query: str, resumes, texts, db, encoder=None):
     hashes = {}
     for index, (resume, feature_text) in enumerate(zip(resumes, texts)):
         cache_key = resume.id if resume.id is not None else f"transient:{index}"
-        digest = hashlib.sha256((resume.extracted_text or "").encode("utf-8")).hexdigest()
+        # Hash the exact filtered text passed to the model. This also invalidates
+        # vectors when a separately stored candidate name changes the filtering.
+        digest = hashlib.sha256(feature_text.encode("utf-8")).hexdigest()
         hashes[cache_key] = digest
         row = db.query(ResumeEmbedding).filter_by(
             resume_id=resume.id, model_name=EMBEDDING_MODEL_NAME
@@ -161,6 +181,7 @@ def _dense_retrieve(query: str, resumes, texts, db, encoder=None):
             [feature_text for _resume, _key, feature_text in missing],
             convert_to_numpy=True,
             normalize_embeddings=True,
+            batch_size=32,
             show_progress_bar=False,
         )
         for (resume, cache_key, _feature_text), vector in zip(missing, vectors):
@@ -186,7 +207,7 @@ def _dense_retrieve(query: str, resumes, texts, db, encoder=None):
 
     query_vector = np.asarray(encoder.encode(
         [query], convert_to_numpy=True, normalize_embeddings=True,
-        show_progress_bar=False,
+        batch_size=1, show_progress_bar=False,
     )[0], dtype=np.float32)
     scores = {
         index: max(0.0, _cosine(
@@ -210,7 +231,10 @@ def _bm25_retrieve(query: str, texts):
 def _rerank(query: str, texts, candidate_indices: list[int], reranker=None):
     reranker = reranker or _load_cross_encoder()
     pairs = [[query, texts[index]] for index in candidate_indices]
-    values = np.asarray(reranker.predict(pairs, show_progress_bar=False), dtype=float).reshape(-1)
+    values = np.asarray(
+        reranker.predict(pairs, batch_size=16, show_progress_bar=False),
+        dtype=float,
+    ).reshape(-1)
     if len(values) != len(candidate_indices):
         raise RuntimeError("Cross-encoder returned an unexpected number of scores.")
     probabilities = 1.0 / (1.0 + np.exp(-np.clip(values, -40, 40)))
@@ -330,7 +354,7 @@ def retrieve_candidates(
             query, resumes, feature_texts, db, dense_encoder
         )
         orders.append(dense_order)
-    fused = reciprocal_rank_fusion(orders)
+    fused = reciprocal_rank_fusion(orders, k=RRF_K)
     fused_scores = dict(fused)
     candidate_order = [index for index, _ in fused]
     cross_scores = {}
@@ -343,12 +367,23 @@ def retrieve_candidates(
         {
             "resume": resume,
             "feature_text": feature_texts[index],
+            "retrieval_rank": rank,
             "semantic_score": cross_scores.get(index, semantic_scores[index]),
             "rrf_score": fused_scores[index],
             "retrieval_method": retrieval_method,
+            "embedding_model": EMBEDDING_MODEL_NAME if retrieval_mode == "hybrid" else None,
+            "rrf_k": RRF_K,
             "reranker": CROSS_ENCODER_MODEL_NAME if index in cross_scores else None,
+            "pipeline_version": RANKING_PIPELINE_VERSION,
+            "model_versions": {
+                "bm25": "rank-bm25",
+                "dense_embedding": EMBEDDING_MODEL_NAME if retrieval_mode == "hybrid" else None,
+                "cross_encoder": CROSS_ENCODER_MODEL_NAME if index in cross_scores else None,
+                "rrf": f"reciprocal-rank-fusion-k{RRF_K}",
+            },
         }
-        for index, resume in enumerate(resumes)
+        for rank, index in enumerate(candidate_order, start=1)
+        for resume in (resumes[index],)
     ]
 
 
@@ -373,6 +408,7 @@ def score_candidates(job, candidates, weights=None, sections_by_resume=None) -> 
         text = candidate["feature_text"]
         normalized = text.lower()
         required_hits = [term for term in required if _contains_term(normalized, term)]
+        missing_required = [term for term in required if term not in required_hits]
         preferred_hits = [term for term in preferred if _contains_term(normalized, term)]
         education_hits = [term for term in education if term in normalized]
         experience_score, experience_evidence = _experience(
@@ -413,6 +449,12 @@ def score_candidates(job, candidates, weights=None, sections_by_resume=None) -> 
                 for key, value in components.items()
             },
             "weights": configured,
+            "matched_required_skills": required_hits,
+            "missing_required_skills": missing_required,
+            "pipeline_version": candidate["pipeline_version"],
+            "model_versions": candidate["model_versions"],
+            "retrieval_rank": candidate["retrieval_rank"],
+            "rrf_score": candidate["rrf_score"],
             "evidence": evidence,
             "retrieval_method": candidate["retrieval_method"],
             "reranker": candidate["reranker"],
@@ -422,7 +464,9 @@ def score_candidates(job, candidates, weights=None, sections_by_resume=None) -> 
                 "Human review is required; the score is not a hiring decision."
             ),
         })
-    results.sort(key=lambda item: (-item["score"], item["resume"].id or 0))
+    results.sort(key=lambda item: (
+        -item["score"], -item["rrf_score"], item["resume"].id or 0
+    ))
     return results
 
 

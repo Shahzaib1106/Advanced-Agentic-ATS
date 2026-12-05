@@ -38,7 +38,15 @@ $env:ATS_API_URL = "http://127.0.0.1:8000"
 streamlit run frontend/app.py
 ```
 
-The dashboard signs in through the API and supports JD creation, PDF/DOCX resume upload, ranking, score/evidence review, human decision recording, model registry visibility, and admin audit viewing.
+The dashboard signs in through the API and supports JD creation/required-skill updates, PDF/DOCX resume upload, privacy-limited candidate listing, ranking, score/evidence review, human decision recording, model registry visibility, and admin audit viewing. Admins can permanently delete candidate data from the candidate panel after explicit confirmation.
+
+## Google Colab notebooks
+
+The five notebooks in `notebooks/` install from the lightweight `requirements-colab.txt`; model notebooks use `requirements-colab-ml.txt`. Each notebook clones this repository in Colab, validates its input, reports CPU/GPU availability, and writes generated artifacts under `/content/ats-artifacts`. The evaluation notebooks download the named models only when their cells are run; no model assets are downloaded in this Windows environment.
+
+Open each notebook from its repository path with **Open in Colab**, then run cells top to bottom. Use a GPU runtime for notebooks 2, 3, and 5; notebook 1 and 4 work on CPU. Notebook 1 installs Tesseract in its Colab runtime and uses synthetic documents. Notebooks 2, 3, and 5 use the bundled, clearly labeled synthetic benchmark unless you deliberately replace it with a separately authorized dataset. Save/download artifacts before the temporary Colab runtime ends. No notebook needs ATS credentials or private candidate files.
+
+`notebooks/fixtures/README.md` describes the generated synthetic labels. The only benchmark run currently measured locally is BM25 on that synthetic fixture; dense, hybrid, reranking, GPU, and full ablation results still need to be executed in Colab.
 
 ## Retrieval models
 
@@ -56,4 +64,4 @@ Cache `sentence-transformers/all-MiniLM-L6-v2` and `cross-encoder/ms-marco-MiniL
 .venv\Scripts\python.exe -m pytest -q
 ```
 
-The test suite uses isolated SQLite databases. Current ranking integration tests exercise BM25 and deterministic injected model adapters; pretrained model inference and ranking quality have not been measured. See [ARCHITECTURE.md](ARCHITECTURE.md), [API.md](API.md), [DATABASE.md](DATABASE.md), [TESTING_REPORT.md](TESTING_REPORT.md), [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), [DEMO_GUIDE.md](DEMO_GUIDE.md), [VIVA_PREPARATION.md](VIVA_PREPARATION.md), [PROJECT_AUDIT.md](PROJECT_AUDIT.md), [EVALUATION_REPORT.md](EVALUATION_REPORT.md), and [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md). The formatted [final project report](FINAL_PROJECT_REPORT.docx) can be regenerated with `python scripts/build_final_report.py`. Five executable notebook templates are in `notebooks/`; they require external authorized data and local model weights for model-backed experiments.
+The test suite uses isolated SQLite databases. Current ranking integration tests exercise BM25 and deterministic injected model adapters; pretrained model inference and ranking quality have not been measured. See the [Windows installation guide](INSTALLATION_WINDOWS.md), [security and privacy notes](SECURITY_PRIVACY.md), [ARCHITECTURE.md](ARCHITECTURE.md), [API.md](API.md), [DATABASE.md](DATABASE.md), [TESTING_REPORT.md](TESTING_REPORT.md), [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), [DEMO_GUIDE.md](DEMO_GUIDE.md), [VIVA_PREPARATION.md](VIVA_PREPARATION.md), [PROJECT_AUDIT.md](PROJECT_AUDIT.md), [EVALUATION_REPORT.md](EVALUATION_REPORT.md), [PROJECT_REPORT_OUTLINE.md](PROJECT_REPORT_OUTLINE.md), and [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md). The formatted [final project report](FINAL_PROJECT_REPORT.docx) can be regenerated with `python scripts/build_final_report.py`. Five executable notebook templates are in `notebooks/`; they require external authorized data and model downloads in Colab for model-backed experiments.
